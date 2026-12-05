@@ -24,8 +24,8 @@ public class SupportWorkflowController {
     }
 
     @GetMapping("/me")
-    public ResultUtil currentRole(HttpServletRequest request) {
-        return ResultUtil.success(service.currentRole(userId(request)));
+    public ResultUtil currentProfile(HttpServletRequest request) {
+        return ResultUtil.success(service.currentProfile(userId(request)));
     }
 
     @GetMapping("/knowledge-gaps")

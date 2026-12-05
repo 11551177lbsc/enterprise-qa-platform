@@ -48,11 +48,14 @@ public interface SupportWorkflowMapper {
             SELECT e.*
             FROM support_ticket_event e
             INNER JOIN support_ticket t ON t.id = e.ticket_id
-            WHERE e.ticket_id = #{ticketId} AND t.user_id = #{userId}
+            WHERE e.ticket_id = #{ticketId} AND t.user_id = #{userId} AND t.deleted_at IS NULL
             ORDER BY e.created_at ASC, e.id ASC
             """)
     List<SupportTicketEvent> findOwnedTimeline(@Param("userId") Long userId,
                                                @Param("ticketId") Long ticketId);
+
+    @Select("SELECT * FROM support_ticket_event WHERE ticket_id = #{id} ORDER BY created_at, id")
+    List<SupportTicketEvent> timeline(long id);
 
     @Select("SELECT outcome FROM answer_feedback WHERE run_id = #{runId} AND user_id = #{userId}")
     String findFeedbackOutcome(@Param("runId") String runId, @Param("userId") Long userId);
@@ -90,8 +93,24 @@ public interface SupportWorkflowMapper {
                            @Param("confidence") Double confidence,
                            @Param("runId") String runId);
 
-    @Select("SELECT role FROM user_role WHERE user_id = #{userId}")
+    @Select("""
+            SELECT r.role FROM user_role r INNER JOIN `user` u ON u.id = r.user_id
+            WHERE r.user_id = #{userId} AND u.disabled_at IS NULL
+            """)
     String findRole(@Param("userId") Long userId);
+
+    @Select("""
+            SELECT u.id AS userId, u.username, COALESCE(r.role, 'USER') AS role
+            FROM `user` u LEFT JOIN user_role r ON r.user_id = u.id
+            WHERE u.id = #{userId} AND u.disabled_at IS NULL
+            """)
+    Map<String, Object> findProfile(long userId);
+
+    @Insert("""
+            INSERT INTO support_ticket_detail(ticket_id, sla_due_at) VALUES (#{id}, #{deadline})
+            ON DUPLICATE KEY UPDATE sla_due_at = LEAST(sla_due_at, #{deadline})
+            """)
+    void saveDeadline(@Param("id") long id, @Param("deadline") LocalDateTime deadline);
 
     @Select("""
             SELECT id, sample_question, occurrence_count, last_confidence,

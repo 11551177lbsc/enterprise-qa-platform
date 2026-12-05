@@ -19,6 +19,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
 
         registry.addInterceptor(jwtInterceptor)
+                .order(-1)
                 .addPathPatterns("/**")
                 .excludePathPatterns(
                         "/auth/login",
@@ -26,6 +27,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/login.html",
                         "/register.html",
                         "/chat.html",
+                        "/workbench/index.html",
+                        "/workbench/assets/**",
                         "/**/*.html",
                         "/**/*.css",
                         "/**/*.js"

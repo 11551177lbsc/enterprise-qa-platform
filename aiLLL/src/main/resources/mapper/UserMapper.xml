@@ -6,14 +6,18 @@
 
     <select id="findById" resultType="com.haust.ailll.entity.User">
 
-        select * from `user` where id = #{id}
+        select * from `user` where id = #{id} and disabled_at is null
 
     </select>
     <select id="findByUsername" resultType="com.haust.ailll.entity.User">
-        select * from `user` where username = #{username}
+        select * from `user` where username = #{username} and disabled_at is null
     </select>
 
-    <insert id="insert">
+    <select id="findByUsernameForLogin" resultType="com.haust.ailll.entity.User">
+        select * from `user` where username = #{username} and disabled_at is null for update
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
 
         insert into `user`(username,password,email,create_time)
         values(#{username},#{password},#{email},now())

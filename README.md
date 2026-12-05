@@ -6,6 +6,12 @@
 
 ## 核心能力
 
+Vue 3 工作台在同一登录会话中提供智能问答、我的工单和客服队列。用户可以提问、查看参考资料、提单、退回和确认关闭，接单客服可以回复、调整优先级并提交处理结果。工作台的构建步骤见下文的[本机 Vue 工作台](#本机-vue-工作台)。
+
+角色为 `ADMIN` 的账号可进入独立的[管理后台](http://127.0.0.1:8080/workbench/index.html#/admin)。后台提供账号和工单统计、按用户名或邮箱搜索账号、新增账号、调整角色、停用和恢复账号。管理员可代用户建单，并从工作台删除已关闭的工单。删除会保留数据库中的工单历史和操作者记录。停用账号会结束当前工作台会话。
+
+知识问答结束后，点击回答下方的「转人工提单」，核对故障、设备型号和已尝试的步骤，并选择是否附上参考资料。提交后，原问答和工单详情可以双向打开。重新登录后，「智能问答」页也可以查看最近转出的工单及状态。同一次问答只关联一张工单。
+
 - 显式 `StateGraph`：输入校验 → 规划 → 工具路由 → 人工审批 → 执行 → 汇总。
 - RAG 检索：保留原有文档切分、DashScope Embedding 与 ChromaDB 检索链路。
 - 置信度分流：低于可配置阈值时不直接回答，返回升级原因、下一步和结构化工单草稿。
@@ -102,9 +108,21 @@ docker compose up --build
 - 支持中心：`http://127.0.0.1:8501`
 - RabbitMQ 管理页：`http://127.0.0.1:15672`
 
-Flyway 管理 V1～V3。当前个人数据库升级按用户约定先在 DataGrip 手工执行 V3 文件；建表和历史回填均可重复执行，Java 重启后 Flyway 可安全登记同一版本。全新数据库会依次执行 V1、V2、V3。
+Spring Boot 启动时通过 Flyway 检查并执行 V1 到 V5 的数据库迁移。
 
 详细步骤见 [本地启动指南](docs/startup.md)，数据库升级见 [V3 升级说明](docs/database-upgrade-v3.md)，产品路线见 [产品规划](docs/product-roadmap.md)，评测见 [评测基线](docs/evaluation.md)，接口见 [API 文档](docs/api.md)。
+
+### 本机 Vue 工作台
+
+从仓库根目录安装并构建 Vue，再打包 Spring Boot。Maven 会将前端产物放入 JAR。
+
+```powershell
+npm --prefix frontend ci
+npm --prefix frontend run build
+mvn -f aiLLL/pom.xml package
+```
+
+按本地启动指南配置并启动 MySQL、Redis、LangGraph Agent 和 Java API 后，可以打开[智能问答](http://127.0.0.1:8080/workbench/index.html#/ask)或[我的工单](http://127.0.0.1:8080/workbench/index.html#/tickets)。角色为 `SUPPORT_AGENT` 或 `ADMIN` 的账号会看到「客服队列」。
 
 ## 测试
 

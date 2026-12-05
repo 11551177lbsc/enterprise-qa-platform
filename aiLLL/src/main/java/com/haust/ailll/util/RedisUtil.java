@@ -2,12 +2,23 @@ package com.haust.ailll.util;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 import java.util.concurrent.TimeUnit;
+import java.util.List;
 
 @Component
 public class RedisUtil {
+    private static final DefaultRedisScript<Long> WINDOW = new DefaultRedisScript<>("""
+            local count = redis.call('INCR', KEYS[1])
+            if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end
+            return count
+            """, Long.class);
+
+    public Long incrementWindow(String key) {
+        return stringRedisTemplate.execute(WINDOW, List.of(key));
+    }
 
     @Autowired
     private StringRedisTemplate stringRedisTemplate;

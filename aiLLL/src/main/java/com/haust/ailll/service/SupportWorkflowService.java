@@ -4,6 +4,8 @@ import com.haust.ailll.dto.agenttool.AnswerFeedbackRequest;
 import com.haust.ailll.mapper.SupportWorkflowMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -54,9 +56,10 @@ public class SupportWorkflowService {
     }
 
     @Transactional(readOnly = true)
-    public Map<String, Object> currentRole(Long userId) {
-        String role = mapper.findRole(userId);
-        return Map.of("role", role == null ? "USER" : role);
+    public Map<String, Object> currentProfile(Long userId) {
+        var profile = mapper.findProfile(userId);
+        if (profile == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号不存在，请重新登录");
+        return profile;
     }
 
     @Transactional(readOnly = true)

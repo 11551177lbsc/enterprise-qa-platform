@@ -1,5 +1,6 @@
 package com.haust.ailll.interceptor;
 
+import com.haust.ailll.mapper.UserMapper;
 import com.haust.ailll.util.JwtUtil;
 import com.haust.ailll.util.RedisUtil;
 import jakarta.annotation.Resource;
@@ -19,6 +20,9 @@ public class JwtInterceptor implements HandlerInterceptor {
 
     @Resource
     private RedisUtil redisUtil;
+
+    @Resource
+    private UserMapper userMapper;
 
     @Override
     public boolean preHandle(HttpServletRequest request,
@@ -45,7 +49,7 @@ public class JwtInterceptor implements HandlerInterceptor {
             String redisToken = redisUtil.get(redisKey);
             if (redisToken == null || !MessageDigest.isEqual(
                     token.getBytes(StandardCharsets.UTF_8),
-                    redisToken.getBytes(StandardCharsets.UTF_8))) {
+                    redisToken.getBytes(StandardCharsets.UTF_8)) || !userMapper.isActive(userId)) {
 
                 response.setStatus(401);
                 response.setContentType("text/plain;charset=UTF-8");

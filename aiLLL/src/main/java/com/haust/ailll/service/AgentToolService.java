@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
-import java.time.LocalDateTime;
 
 @Service
 public class AgentToolService {
@@ -34,6 +33,7 @@ public class AgentToolService {
     private final AgentExecutionAuditService auditService;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    private final TicketService tickets;
 
     public AgentToolService(UserMapper userMapper,
                             SupportTicketMapper ticketMapper,
@@ -42,7 +42,8 @@ public class AgentToolService {
                             AgentToolExecutionMapper executionMapper,
                             AgentExecutionAuditService auditService,
                             PlatformTransactionManager transactionManager,
-                            ObjectMapper objectMapper) {
+                            ObjectMapper objectMapper,
+                            TicketService tickets) {
         this.userMapper = userMapper;
         this.ticketMapper = ticketMapper;
         this.notificationMapper = notificationMapper;
@@ -51,6 +52,7 @@ public class AgentToolService {
         this.auditService = auditService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.objectMapper = objectMapper;
+        this.tickets = tickets;
     }
 
     public Object currentUser(Long userId, String invocationId) {
@@ -76,27 +78,7 @@ public class AgentToolService {
     }
 
     public Object createTicket(Long userId, CreateTicketRequest request, String invocationId) {
-        return idempotent(invocationId, userId, "create_support_ticket", () -> {
-            SupportTicket ticket = new SupportTicket();
-            ticket.setUserId(userId);
-            ticket.setTitle(request.title().trim());
-            ticket.setDescription(request.description().trim());
-            ticket.setPriority(request.priority() == null ? "MEDIUM" : request.priority());
-            ticket.setStatus("OPEN");
-            ticketMapper.insert(ticket);
-            workflowMapper.insertTicketDetail(
-                    ticket.getId(),
-                    normalizeCategory(request.category()),
-                    trimToNull(request.productModel()),
-                    LocalDateTime.now().plusHours(slaHours(ticket.getPriority())),
-                    request.knowledgeConfidence(),
-                    trimToNull(request.escalationReason())
-            );
-            workflowMapper.insertTicketEvent(
-                    ticket.getId(), userId, "CREATED", null, "OPEN", "用户创建支持工单"
-            );
-            return ticketMapper.findOwned(ticket.getId(), userId);
-        });
+        return idempotent(invocationId, userId, "create_support_ticket", () -> tickets.create(userId, request));
     }
 
     public Object updateTicket(Long userId, Long ticketId, UpdateTicketRequest request, String invocationId) {
@@ -107,23 +89,17 @@ public class AgentToolService {
                     && request.priority() == null && request.status() == null) {
                 throw new IllegalArgumentException("至少提供一个要修改的字段");
             }
+            if (request.status() != null && !previousStatus.equals(request.status())) {
+                if ("CLOSED".equals(request.status()) && request.title() == null
+                        && request.description() == null && request.priority() == null) {
+                    return tickets.act(userId, ticketId, "close", ticket.getVersion(), null);
+                }
+                throw new IllegalArgumentException("请在工单工作台执行接单、解决或填写退回原因");
+            }
+            if ("CLOSED".equals(previousStatus)) throw TicketService.conflict();
             if (request.title() != null) ticket.setTitle(request.title().trim());
             if (request.description() != null) ticket.setDescription(request.description().trim());
-            if (request.priority() != null) ticket.setPriority(request.priority());
-            if (request.status() != null) ticket.setStatus(request.status());
-            if (ticketMapper.updateOwned(ticket) != 1) {
-                throw new IllegalStateException("工单已被其他请求修改，请重新查询后再试");
-            }
-            String eventType = Objects.equals(previousStatus, ticket.getStatus()) ? "UPDATED" : "STATUS_CHANGED";
-            workflowMapper.insertTicketEvent(
-                    ticketId,
-                    userId,
-                    eventType,
-                    previousStatus,
-                    ticket.getStatus(),
-                    "用户通过支持 Agent 更新工单"
-            );
-            return ticketMapper.findOwned(ticketId, userId);
+            return tickets.saveEdit(ticket, userId, request.priority());
         });
     }
 
@@ -218,20 +194,4 @@ public class AgentToolService {
         return safe.length() <= 500 ? safe : safe.substring(0, 500);
     }
 
-    private static String normalizeCategory(String value) {
-        return value == null || value.isBlank() ? "OTHER" : value;
-    }
-
-    private static String trimToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
-    }
-
-    private static long slaHours(String priority) {
-        return switch (priority) {
-            case "URGENT" -> 4;
-            case "HIGH" -> 24;
-            case "LOW" -> 120;
-            default -> 72;
-        };
-    }
 }

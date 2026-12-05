@@ -10,8 +10,11 @@ import com.haust.ailll.vo.LoginVO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.bcrypt.BCrypt;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
+import org.springframework.dao.DuplicateKeyException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 @Service
@@ -25,9 +28,13 @@ public class AuthServiceImpl implements AuthService {
     @Autowired
     private RedisUtil redisUtil;
     @Override
+    @Transactional
     public LoginVO login(LoginDTO loginDTO) {
 
-        User user = userMapper.findByUsername(loginDTO.getUsername());
+        if (loginDTO.getUsername() == null || loginDTO.getPassword() == null) {
+            throw new IllegalArgumentException("请填写用户名和密码");
+        }
+        User user = userMapper.findByUsernameForLogin(loginDTO.getUsername());
 
         if(user == null){
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"用户不存在");
@@ -51,11 +58,12 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public void register(User user) {
-        // 判断用户是否存在
-        User existUser = userMapper.findByUsername(user.getUsername());
-
-        if(existUser != null){
-            throw new RuntimeException("用户名已存在");
+        if (user.getUsername() == null || user.getUsername().isBlank() || user.getUsername().length() > 64) {
+            throw new IllegalArgumentException("请填写 1 至 64 个字符的用户名");
+        }
+        if (user.getPassword() == null || user.getPassword().isBlank()
+                || user.getPassword().getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("密码不能为空，且 UTF-8 编码最多 72 字节");
         }
 
         // 密码加密
@@ -63,7 +71,11 @@ public class AuthServiceImpl implements AuthService {
 
         user.setPassword(encodePwd);
 
-        userMapper.insert(user);
+        try {
+            userMapper.insert(user);
+        } catch (DuplicateKeyException duplicate) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "用户名已存在");
+        }
     }
 
 }

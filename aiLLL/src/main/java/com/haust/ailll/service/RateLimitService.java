@@ -16,22 +16,21 @@ public class RateLimitService {
      * 检查 userId 是否在允许范围内。返回 true 表示允许，false 表示被限流。
      */
     public boolean isAllowed(String userId) {
+        return allow("ai", userId, LIMIT);
+    }
+
+    public boolean allowWorkbench(String userId) {
+        return allow("workbench", userId, 120L);
+    }
+
+    private boolean allow(String scope, String userId, long limit) {
         if (userId == null || userId.isEmpty()) {
             userId = "anonymous";
         }
         long minuteBucket = System.currentTimeMillis() / 60000;
-        String key = "rate:ai:" + userId + ":" + minuteBucket;
-        Long count = null;
-        if (redisUtil != null) {
-            count = redisUtil.incr(key);
-            // 如果是第一次创建，设置过期 1 分钟
-            if (count != null && count == 1L) {
-                // 使用 set 设置过期（单位为分钟）并保持值为 1
-                redisUtil.set(key, "1", 1);
-            }
-        }
-        // 在极端情况下 redisUtil 为空或返回 null，允许通过
-        return count == null || count <= LIMIT;
+        String key = "rate:" + scope + ":" + userId + ":" + minuteBucket;
+        Long count = redisUtil == null ? null : redisUtil.incrementWindow(key);
+        return count == null || count <= limit;
     }//作用 ：检查用户是否在允许范围内
 
     public long getCurrentCount(String userId) {

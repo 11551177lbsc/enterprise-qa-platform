@@ -17,11 +17,14 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {
-        String userId = request.getHeader("X-User-Id");
-        if (userId == null || userId.isEmpty()) {
-            userId = request.getParameter("userId");
-        }
-        boolean allowed = rateLimitService.isAllowed(userId);
+        Object actor = request.getAttribute("authenticatedUserId");
+        String userId = actor == null ? "anonymous" : actor.toString();
+        String path = request.getServletPath();
+        boolean workbench = path.equals("/api/support/me") || path.equals("/api/support/tickets")
+                || path.startsWith("/api/support/tickets/")
+                || path.startsWith("/api/support/admin/")
+                || ("GET".equals(request.getMethod()) && path.startsWith("/api/agent/runs/"));
+        boolean allowed = workbench ? rateLimitService.allowWorkbench(userId) : rateLimitService.isAllowed(userId);
         if (!allowed) {
             response.setStatus(429);
             response.setContentType("application/json;charset=UTF-8");
