@@ -8,8 +8,10 @@ from typing import Any, Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from ragagent.agent.policies import ALL_TOOLS, validate_tool_call
 from ragagent.agent.prompts import PLANNER_SYSTEM_PROMPT
 from ragagent.agent.state import AgentState
+from ragagent.agent.support_triage import support_guidance
 from ragagent.schemas.agent import ResolutionOutcome, ResolutionSummary, TicketDraft
 from ragagent.settings import Settings
 
@@ -35,16 +37,51 @@ class AgentPlanner:
 
     async def plan(self, state: AgentState) -> PlanningDecision:
         results = state.get("tool_results", [])
+        question = state.get("input_text", "")
         if results:
-            return await self._answer_from_result(results[-1], state.get("input_text", ""))
+            return await self._answer_from_result(results[-1], question)
+        if re.match(r"^请创建支持工单[：:]\s*\n标题[：:]", question) and re.search(r"\n描述[：:]", question):
+            return self._heuristic_plan(question)
 
+        guidance = support_guidance(question)
+        if guidance:
+            draft = None
+            if guidance.outcome == ResolutionOutcome.ESCALATION_RECOMMENDED:
+                draft = TicketDraft(
+                    title=question.strip()[:120],
+                    description=question.strip(),
+                    priority=guidance.priority,
+                    category=guidance.category,
+                    escalationReason=guidance.reason,
+                )
+            if guidance.category == "SAFETY":
+                answer = "。".join(guidance.steps) + "。"
+            else:
+                answer = guidance.reason + "\n\n" + "\n".join(f"- {step}" for step in guidance.steps)
+            return PlanningDecision(
+                action="final",
+                answer=answer,
+                intent="knowledge_safety" if guidance.category == "SAFETY" else "knowledge_triage",
+                resolution=ResolutionSummary(
+                    outcome=guidance.outcome,
+                    confidence=0.0,
+                    reason=guidance.reason,
+                    nextSteps=list(guidance.steps),
+                    ticketDraft=draft,
+                ),
+            )
+
+        fallback = self._heuristic_plan(question)
+        if fallback.tool_name != "search_knowledge_base":
+            return fallback
         if self._should_use_llm():
             try:
-                return await self._llm_plan(state["input_text"])
+                decision = await self._llm_plan(question)
+                return fallback if decision.tool_name == "search_knowledge_base" else decision
             except Exception:
                 # 模型不可用时仍保持一个可测试、可降级的确定性执行路径。
                 pass
-        return self._heuristic_plan(state["input_text"])
+        return fallback
 
     def _should_use_llm(self) -> bool:
         if self._settings.planner_mode == "heuristic":
@@ -52,19 +89,27 @@ class AgentPlanner:
         return self._model is not None and bool(os.getenv("DASHSCOPE_API_KEY") or os.getenv("LLM_API_KEY"))
 
     async def _llm_plan(self, text: str) -> PlanningDecision:
-        structured = self._model.with_structured_output(PlanningDecision)
-        return await structured.ainvoke(
+        response = await self._model.ainvoke(
             [
-                SystemMessage(content=PLANNER_SYSTEM_PROMPT),
+                SystemMessage(content=PLANNER_SYSTEM_PROMPT + """
+只输出 JSON 对象，字段为 action、tool_name、arguments、intent、answer。
+调用时 action="tool"，arguments 为参数对象。产品排障或知识问题必须调用 search_knowledge_base。
+需要请用户补充条件时，使用 action="final"，answer 写明需要补充的信息。
+"""),
                 HumanMessage(
-                    content=(
-                        "可用工具：search_knowledge_base、get_current_user_profile、"
-                        "list_support_tickets、get_support_ticket、create_support_ticket、"
-                        "get_ticket_timeline、update_support_ticket、send_ticket_notification。\n用户请求：" + text
-                    )
+                    content=f"可用工具：{'、'.join(sorted(ALL_TOOLS))}。\n用户请求：{text}"
                 ),
-            ]
+            ],
+            response_format={"type": "json_object"},
         )
+        decision = PlanningDecision.model_validate_json(response.content)
+        if decision.action == "tool":
+            if not decision.tool_name:
+                raise ValueError("规划结果缺少工具名称")
+            validate_tool_call(decision.tool_name, decision.arguments)
+        elif not decision.answer or not decision.answer.strip():
+            raise ValueError("规划结果缺少回复")
+        return decision
 
     @staticmethod
     def _heuristic_plan(text: str) -> PlanningDecision:
@@ -90,14 +135,23 @@ class AgentPlanner:
                     arguments={"ticketId": int(ticket_match.group(1)), "channel": "IN_APP"},
                     intent="ticket_write",
                 )
-            if any(word in normalized for word in ("更新", "修改", "关闭", "解决")) and ticket_match:
-                status = "CLOSED" if "关闭" in normalized else "RESOLVED" if "解决" in normalized else "OPEN"
+            if ticket_match and "关闭" in normalized:
                 return PlanningDecision(
                     action="tool",
                     tool_name="update_support_ticket",
-                    arguments={"ticketId": int(ticket_match.group(1)), "status": status},
+                    arguments={"ticketId": int(ticket_match.group(1)), "status": "CLOSED"},
                     intent="ticket_write",
                 )
+            if ticket_match and "优先级" in normalized:
+                levels = {"紧急": "URGENT", "普通": "MEDIUM", "高": "HIGH", "低": "LOW"}
+                priority = next((level for label, level in levels.items() if label in normalized), None)
+                if priority is not None:
+                    return PlanningDecision(action="tool", tool_name="update_support_ticket",
+                                            arguments={"ticketId": int(ticket_match.group(1)), "priority": priority},
+                                            intent="ticket_write")
+                return PlanningDecision(action="final", answer="请告诉我要调整到哪个优先级：低、普通、高或紧急。")
+            if ticket_match and any(word in normalized for word in ("更新", "修改", "解决")):
+                return PlanningDecision(action="final", answer="请在工单工作台填写回复或提交处理结果。")
             if ticket_match:
                 if any(word in normalized for word in ("时间线", "处理记录", "处理进度", "操作记录")):
                     return PlanningDecision(
@@ -186,7 +240,7 @@ class AgentPlanner:
 
         if self._should_use_llm():
             try:
-                grounded = await self._synthesize_grounded_answer(question, ranked[:3])
+                grounded = await self._synthesize_grounded_answer(question, ranked[:5])
                 answer = grounded.answer
                 if grounded.next_steps:
                     next_steps = grounded.next_steps[:5]
@@ -211,7 +265,6 @@ class AgentPlanner:
         question: str,
         chunks: list[dict[str, Any]],
     ) -> GroundedKnowledgeAnswer:
-        structured = self._model.with_structured_output(GroundedKnowledgeAnswer)
         evidence = [
             {
                 "source": item.get("source", "unknown"),
@@ -220,12 +273,14 @@ class AgentPlanner:
             }
             for item in chunks
         ]
-        return await structured.ainvoke(
+        response = await self._model.ainvoke(
             [
                 SystemMessage(
                     content=(
                         "你是企业支持知识助手。只能依据给定知识片段回答，不得补造产品事实。"
-                        "回答应先给结论，再列出可执行排查步骤；无法从证据确认的内容要明确说明。"
+                        "只选与问题直接相关的段落。回答先给结论，再列出有证据支持的步骤；证据没法确认时要明确说明。"
+                        "不要把其他部件的步骤套用于当前部件，不要把单一机型的说明推广到所有机型。"
+                        "只输出 JSON 对象，字段 answer 是中文回复，next_steps 是最多五条有证据支持的行动建议。"
                     )
                 ),
                 HumanMessage(
@@ -234,8 +289,10 @@ class AgentPlanner:
                     + "\n知识证据："
                     + json.dumps(evidence, ensure_ascii=False)
                 ),
-            ]
+            ],
+            response_format={"type": "json_object"},
         )
+        return GroundedKnowledgeAnswer.model_validate_json(response.content)
 
     @staticmethod
     def _ticket_draft(question: str, confidence: float, sources: str) -> TicketDraft:

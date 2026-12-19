@@ -15,6 +15,7 @@ public interface AdminMapper {
                    LocalDateTime createdAt, LocalDateTime disabledAt) {}
     record Overview(long activeAccounts, long disabledAccounts, long openTickets,
                     long inProgressTickets, long resolvedTickets, long closedTickets) {}
+    record Assignee(long id, String username) {}
 
     String ACCOUNTS = """
             FROM `user` u LEFT JOIN user_role r ON r.user_id = u.id
@@ -47,6 +48,14 @@ public interface AdminMapper {
 
     @Select(ACCOUNT_FIELDS + ACCOUNTS + " WHERE u.id = #{id} FOR UPDATE")
     Account lockAccount(long id);
+
+    @Select("""
+            SELECT u.id, u.username FROM `user` u JOIN user_role r ON r.user_id = u.id
+            WHERE u.disabled_at IS NULL AND r.role = 'SUPPORT_AGENT'
+              AND (#{query} IS NULL OR LOCATE(#{query}, u.username) > 0)
+            ORDER BY u.username, u.id LIMIT 30
+            """)
+    List<Assignee> assignees(@Param("query") String query);
 
     @Select("""
             SELECT (SELECT COUNT(*) FROM `user` WHERE disabled_at IS NULL) AS activeAccounts,

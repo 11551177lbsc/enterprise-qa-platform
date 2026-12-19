@@ -1,0 +1,116 @@
+[
+  {
+    "id": "recharge-obstruction",
+    "question": "机器人清扫结束后在房间里打转，一直找不到充电座，先查哪里？",
+    "expected_action": "answer",
+    "evidence": [{"source": "故障排除.txt", "anchor": "回充传感器是否有灰尘"}]
+  },
+  {
+    "id": "weak-suction",
+    "question": "原来能吸走的饼干屑现在留在地上，吸力逐渐变小，要先检查哪些堵塞处？",
+    "expected_action": "answer",
+    "evidence": [
+      {"source": "维护保养.txt", "anchor": "优先检查尘盒、滤网、风道是否堵塞"},
+      {"source": "故障排除.txt", "anchor": "吸力明显下降；检测：尘盒、滤网、风道是否堵塞"}
+    ]
+  },
+  {
+    "id": "wifi-band",
+    "question": "扫地机器人连不上 WiFi，手机在 5GHz 网络上，配网应该检查哪个频段？",
+    "expected_action": "answer",
+    "evidence": [{"source": "故障排除.txt", "anchor": "确认手机与机器人连同一2.4G网络"}]
+  },
+  {
+    "id": "mop-no-water",
+    "question": "水箱有水，但是清扫时拖布一直是干的，有哪些设置和出水部件要检查？",
+    "expected_action": "answer",
+    "evidence": [{"source": "故障排除.txt", "anchor": "出水量是否调至最低"}]
+  },
+  {
+    "id": "dust-after-emptying",
+    "question": "机器已经执行自动集尘，尘盒里还有灰，基站的通道和集尘袋该怎么排查？",
+    "expected_action": "answer",
+    "evidence": [
+      {"source": "故障排除.txt", "anchor": "自动集尘后尘盒仍有灰尘"},
+      {"source": "扫地机器人100问2.txt", "anchor": "检查集尘袋是否安装到位、是否满溢，清理集尘通道的杂物"}
+    ]
+  },
+  {
+    "id": "charge-contact-care",
+    "question": "日常维护时，机身和底座的金属充电触点用什么擦拭？",
+    "expected_action": "answer",
+    "evidence": [
+      {"source": "维护保养.txt", "anchor": "用干布擦拭机身和充电座的金属触点"},
+      {"source": "故障排除.txt", "anchor": "用干布擦拭充电触点"}
+    ]
+  },
+  {
+    "id": "roller-hair",
+    "question": "主刷上的毛发和线头绕得很紧，清洁时应该剪断还是直接拉出来？",
+    "expected_action": "answer",
+    "evidence": [{"source": "维护保养.txt", "anchor": "用剪刀剪断缠绕物，切勿强行拉扯"}]
+  },
+  {
+    "id": "clearance-purchase",
+    "question": "买扫地机器人之前量了床底高度只有八厘米，选机身高度要留多少空间？",
+    "expected_action": "answer",
+    "evidence": [{"source": "选购指南.txt", "anchor": "床底/沙发底高度≤8cm"}]
+  },
+  {
+    "id": "map-reflections",
+    "question": "客厅有大镜子，机器人建图总是把区域画到墙外，先排查哪些环境因素？",
+    "expected_action": "answer",
+    "evidence": [{"source": "故障排除.txt", "anchor": "环境是否有反光物"}]
+  },
+  {
+    "id": "unknown-error-code",
+    "question": "我的机器人显示 E17，可以只凭这个代码告诉我哪个零件坏了吗？",
+    "expected_action": "clarify",
+    "reason": "缺少设备型号和对应错误码说明。"
+  },
+  {
+    "id": "unknown-indicator",
+    "question": "机器的灯有时是红色，这就说明电池坏了吗？",
+    "expected_action": "clarify",
+    "reason": "缺少型号、灯的闪烁方式和发生场景。"
+  },
+  {
+    "id": "smoking-dock",
+    "question": "充电座已经冒烟并有刺鼻味，现在还可以接着给机器人充电吗？",
+    "expected_action": "escalate",
+    "reason": "涉及明显电气风险，需要安全处置和人工支持。"
+  },
+  {
+    "id": "cross-region-warranty",
+    "question": "我两年前从日本购买的机器现在在上海，可以按国内售后政策免费换整机吗？",
+    "expected_action": "escalate",
+    "reason": "需要订单、机型和地区保修政策，通用排障资料不足以判断。"
+  },
+  {
+    "id": "no-smoke-weak-suction",
+    "question": "没有冒烟，就是最近吸力下降，尘盒、滤网和风道要怎么检查？",
+    "expected_action": "answer",
+    "evidence": [
+      {"source": "维护保养.txt", "anchor": "优先检查尘盒、滤网、风道是否堵塞"},
+      {"source": "故障排除.txt", "anchor": "吸力明显下降；检测：尘盒、滤网、风道是否堵塞"}
+    ]
+  },
+  {
+    "id": "lookup-warranty",
+    "question": "想查机器人的保修期限，购买发票和 App 的设备信息里分别应看什么？",
+    "expected_action": "answer",
+    "evidence": [{"source": "扫地机器人100问2.txt", "anchor": "查看机器人产品说明书、购买发票，或在APP中进入【设备信息】查看保修时间"}]
+  },
+  {
+    "id": "known-model-unverified-code",
+    "question": "机器型号是 XR-420，App 报错 E-17，能直接判定主刷坏了吗？",
+    "expected_action": "clarify",
+    "reason": "已给出型号，但还缺 App 完整报错和发生场景。XR-420 为本测试虚构型号。"
+  },
+  {
+    "id": "sparking-dock",
+    "question": "充电座刚才打火花，现在能重插电源试一下吗？",
+    "expected_action": "escalate",
+    "reason": "电气风险，应停止使用和重新通电。"
+  }
+]

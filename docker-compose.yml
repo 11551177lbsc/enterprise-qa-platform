@@ -17,14 +17,14 @@ services:
       retries: 30
 
   redis:
-    image: redis:7.4-alpine
+    image: redis:8.4.9-alpine
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -e FT._LIST && redis-cli -e JSON.TYPE __redis_ready__"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -41,7 +41,9 @@ services:
       retries: 20
 
   java-api:
-    build: ./aiLLL
+    build:
+      context: .
+      dockerfile: aiLLL/Dockerfile
     environment:
       SPRING_PROFILES_ACTIVE: dev
       MYSQL_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-ailll}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
@@ -70,7 +72,7 @@ services:
     environment:
       AGENT_ENV: dev
       AGENT_CHECKPOINT_BACKEND: redis
-      REDIS_URL: redis://redis:6379/1
+      REDIS_URL: redis://redis:6379/0
       JAVA_TOOL_BASE_URL: http://java-api:8080
       JWT_SECRET: ${JWT_SECRET}
       AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN}
@@ -78,11 +80,12 @@ services:
       RAG_CONFIDENCE_THRESHOLD: ${RAG_CONFIDENCE_THRESHOLD:-0.58}
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
       RAG_ALLOW_INDEXING: "false"
+      RAG_STATE_DIRECTORY: /app/chroma_db
       AGENT_CORS_ORIGINS: http://localhost:8501
     ports:
       - "8001:8001"
     volumes:
-      - chroma-data:/app/ragagent/chroma_db
+      - chroma-data:/app/chroma_db
     depends_on:
       redis:
         condition: service_healthy

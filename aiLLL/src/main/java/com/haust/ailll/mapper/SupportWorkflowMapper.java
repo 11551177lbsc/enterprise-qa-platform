@@ -3,6 +3,7 @@ package com.haust.ailll.mapper;
 import com.haust.ailll.entity.SupportTicketEvent;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -37,12 +38,23 @@ public interface SupportWorkflowMapper {
                 #{ticketId}, #{actorUserId}, #{eventType}, #{fromStatus}, #{toStatus}, #{content}
             )
             """)
-    int insertTicketEvent(@Param("ticketId") Long ticketId,
-                          @Param("actorUserId") Long actorUserId,
-                          @Param("eventType") String eventType,
-                          @Param("fromStatus") String fromStatus,
-                          @Param("toStatus") String toStatus,
-                          @Param("content") String content);
+    @Options(useGeneratedKeys = true, keyProperty = "id")
+    int insertEvent(SupportTicketEvent event);
+
+    default SupportTicketEvent insertTicketEvent(Long ticketId, Long actorUserId, String eventType,
+                                                 String fromStatus, String toStatus, String content) {
+        var event = new SupportTicketEvent();
+        event.setTicketId(ticketId);
+        event.setActorUserId(actorUserId);
+        event.setEventType(eventType);
+        event.setFromStatus(fromStatus);
+        event.setToStatus(toStatus);
+        event.setContent(content);
+        if (insertEvent(event) != 1 || event.getId() == null) {
+            throw new IllegalStateException("工单事件写入失败");
+        }
+        return event;
+    }
 
     @Select("""
             SELECT e.*

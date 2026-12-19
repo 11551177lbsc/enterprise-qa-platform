@@ -83,7 +83,7 @@ enterprise-qa-platform/
 ├─ aiLLL/
 │  └─ src/main/
 │     ├─ java/.../controller/internal/AgentToolController.java
-│     └─ resources/db/migration/  # Flyway V1/V2
+│     └─ resources/db/migration/  # Flyway 迁移
 ├─ docker-compose.yml
 └─ docs/
 ```
@@ -108,9 +108,9 @@ docker compose up --build
 - 支持中心：`http://127.0.0.1:8501`
 - RabbitMQ 管理页：`http://127.0.0.1:15672`
 
-Spring Boot 启动时通过 Flyway 检查并执行 V1 到 V5 的数据库迁移。
+Spring Boot 启动时通过 Flyway 检查并执行 V1 到 V9 的数据库迁移。
 
-详细步骤见 [本地启动指南](docs/startup.md)，数据库升级见 [V3 升级说明](docs/database-upgrade-v3.md)，产品路线见 [产品规划](docs/product-roadmap.md)，评测见 [评测基线](docs/evaluation.md)，接口见 [API 文档](docs/api.md)。
+启动、Docker 网关部署和恢复步骤见[启动指南](docs/startup.md)。项目另有[V3 升级说明](docs/database-upgrade-v3.md)、[产品规划](docs/product-roadmap.md)、[评测基线](docs/evaluation.md)和[API 文档](docs/api.md)。
 
 ### 本机 Vue 工作台
 

@@ -5,12 +5,14 @@ import com.haust.ailll.config.JacksonConfig;
 import com.haust.ailll.dto.agenttool.CreateTicketRequest;
 import com.haust.ailll.entity.SupportTicket;
 import com.haust.ailll.mapper.AgentToolExecutionMapper;
+import com.haust.ailll.mapper.AgentToolExecutionMapper.Execution;
 import com.haust.ailll.mapper.NotificationOutboxMapper;
 import com.haust.ailll.mapper.SupportTicketMapper;
 import com.haust.ailll.mapper.SupportWorkflowMapper;
 import com.haust.ailll.mapper.UserMapper;
 import com.haust.ailll.service.AgentToolService;
 import com.haust.ailll.service.TicketService;
+import com.haust.ailll.service.TicketNotificationService;
 import com.haust.ailll.service.AgentExecutionAuditService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -43,10 +45,16 @@ class AgentToolServiceTests {
         ObjectMapper objectMapper = new JacksonConfig().legacyObjectMapper();
         AgentToolService service = new AgentToolService(
                 userMapper, ticketMapper, notificationMapper, workflowMapper, executionMapper,
-                auditService, transactionManager, objectMapper, new TicketService(ticketMapper, workflowMapper, userMapper));
+                auditService, transactionManager, objectMapper,
+                new TicketService(ticketMapper, workflowMapper, userMapper, mock(TicketNotificationService.class)));
 
         String invocationId = "11111111-1111-1111-1111-111111111111";
-        when(executionMapper.reserve(invocationId, 7L, "create_support_ticket")).thenReturn(1, 0);
+        when(executionMapper.reserve(eq(invocationId), eq(7L), eq("create_support_ticket"), anyString())).thenAnswer(call -> {
+            String digest = call.getArgument(3);
+            when(executionMapper.lockById(invocationId)).thenReturn(
+                    new Execution(7L, "create_support_ticket", digest, "PROCESSING", null, null, null));
+            return 1;
+        });
         when(executionMapper.complete(eq(invocationId), anyString())).thenReturn(1);
         doAnswer(invocation -> {
             SupportTicket ticket = invocation.getArgument(0);
@@ -72,7 +80,9 @@ class AgentToolServiceTests {
                 invocationId);
 
         assertSame(stored, result);
-        verify(executionMapper).reserve(invocationId, 7L, "create_support_ticket");
+        ArgumentCaptor<String> requestDigest = ArgumentCaptor.forClass(String.class);
+        verify(executionMapper).reserve(eq(invocationId), eq(7L), eq("create_support_ticket"), requestDigest.capture());
+        assertTrue(requestDigest.getValue().matches("[0-9a-f]{64}"));
         verify(ticketMapper).insert(any(SupportTicket.class));
         ArgumentCaptor<LocalDateTime> slaDueAt = ArgumentCaptor.forClass(LocalDateTime.class);
         verify(workflowMapper).insertTicketDetail(
@@ -87,9 +97,9 @@ class AgentToolServiceTests {
         assertEquals("2026-09-22T12:00:00", saved.get("createdAt").asText());
         assertEquals("2026-09-22T12:05:00", saved.get("updatedAt").asText());
         assertEquals("2026-09-23T12:00:00", saved.get("slaDueAt").asText());
-        when(executionMapper.findById(invocationId)).thenReturn(Map.of(
-                "user_id", 7L, "tool_name", "create_support_ticket", "status", "SUCCEEDED",
-                "response_json", responseJson.getValue()));
+        doReturn(0).when(executionMapper).reserve(eq(invocationId), eq(7L), eq("create_support_ticket"), anyString());
+        when(executionMapper.lockById(invocationId)).thenReturn(new Execution(
+                7L, "create_support_ticket", requestDigest.getValue(), "SUCCEEDED", responseJson.getValue(), null, null));
         var replay = assertInstanceOf(Map.class, service.createTicket(
                 7L, new CreateTicketRequest("无法回充", "机器人无法回到充电座", "HIGH"), invocationId));
         assertEquals("2026-09-22T12:00:00", replay.get("createdAt"));
@@ -97,7 +107,7 @@ class AgentToolServiceTests {
     }
 
     @Test
-    void failedBusinessTransactionIsKeptInIndependentAuditRecord() {
+    void unexpectedBusinessFailureLeavesTheInvocationAvailableForRetry() {
         UserMapper userMapper = mock(UserMapper.class);
         SupportTicketMapper ticketMapper = mock(SupportTicketMapper.class);
         NotificationOutboxMapper notificationMapper = mock(NotificationOutboxMapper.class);
@@ -108,10 +118,16 @@ class AgentToolServiceTests {
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         AgentToolService service = new AgentToolService(
                 userMapper, ticketMapper, notificationMapper, workflowMapper, executionMapper,
-                auditService, transactionManager, new ObjectMapper(), new TicketService(ticketMapper, workflowMapper, userMapper));
+                auditService, transactionManager, new ObjectMapper(),
+                new TicketService(ticketMapper, workflowMapper, userMapper, mock(TicketNotificationService.class)));
 
         String invocationId = "22222222-2222-2222-2222-222222222222";
-        when(executionMapper.reserve(invocationId, 7L, "create_support_ticket")).thenReturn(1);
+        when(executionMapper.reserve(eq(invocationId), eq(7L), eq("create_support_ticket"), anyString())).thenAnswer(call -> {
+            String digest = call.getArgument(3);
+            when(executionMapper.lockById(invocationId)).thenReturn(
+                    new Execution(7L, "create_support_ticket", digest, "PROCESSING", null, null, null));
+            return 1;
+        });
         doThrow(new IllegalStateException("database unavailable"))
                 .when(ticketMapper).insert(any(SupportTicket.class));
 
@@ -120,8 +136,8 @@ class AgentToolServiceTests {
                 new CreateTicketRequest("无法回充", "机器人无法回到充电座", "HIGH"),
                 invocationId));
 
-        verify(transactionManager).rollback(any());
-        verify(executionMapper).fail(invocationId, "database unavailable");
+        verify(transactionManager, atLeastOnce()).rollback(any());
+        verify(executionMapper, never()).fail(eq(invocationId), anyInt(), anyString());
         verify(executionMapper, never()).complete(eq(invocationId), anyString());
     }
 }

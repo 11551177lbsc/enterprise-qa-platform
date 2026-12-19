@@ -48,8 +48,11 @@ public class TicketQuestionService {
 
     public record Reference(String chunkId, String source, String excerpt) {}
     public record Draft(String title, String description, String priority, String category, String productModel) {}
-    public record Preview(TicketQuestionMapper.Link link, String question, Draft draft, List<Reference> references) {}
-    public record Origin(String runId, String question, String attemptedSteps, List<Reference> references) {}
+    public record Preview(TicketQuestionMapper.Link link, String question, Draft draft, List<Reference> references,
+                          String aiAdvice, Origin snapshot) {}
+    public record Origin(String runId, String question, String attemptedSteps, List<Reference> references,
+                         String aiAdvice, String unresolvedPoints) {}
+    public record Handoff(String attemptedSteps, String unresolvedPoints, boolean attachReferences, boolean attachAiAdvice) {}
     public record Detail(SupportTicket ticket, List<SupportTicketEvent> events, Origin origin) {}
 
     public List<TicketQuestionMapper.Link> recent(long actor) {
@@ -58,34 +61,42 @@ public class TicketQuestionService {
 
     public Preview preview(long actor, UUID runId, String authorization) {
         var link = links.findLink(actor, runId.toString());
-        if (link != null) return new Preview(link, null, null, List.of());
+        if (link != null) {
+            Origin snapshot = link.deletedAt() == null ? originOf(link.ticketId()) : null;
+            return new Preview(link, null, null, List.of(), null, snapshot);
+        }
         return fromAgent(actor, runId, authorization);
     }
 
     @Transactional(readOnly = true)
     public Detail detail(long actor, long ticketId) {
         var detail = tickets.detail(actor, ticketId);
+        return new Detail(detail.ticket(), detail.events(), originOf(ticketId));
+    }
+
+    private Origin originOf(long ticketId) {
         var source = links.findSource(ticketId);
-        if (source == null) return new Detail(detail.ticket(), detail.events(), null);
+        if (source == null) return null;
         try {
-            var origin = new Origin(source.runId(), source.question(), source.attemptedSteps(),
-                    json.readValue(source.referencesJson(), REFERENCES));
-            return new Detail(detail.ticket(), detail.events(), origin);
+            return new Origin(source.runId(), source.question(), source.attemptedSteps(),
+                    json.readValue(source.referencesJson(), REFERENCES), source.aiAdvice(), source.unresolvedPoints());
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("工单参考资料解析失败", ex);
         }
     }
 
     public TicketQuestionMapper.Link submit(long actor, UUID runId, String authorization, CreateTicketRequest input,
-                                           String attemptedSteps, boolean attachReferences) {
+                                           Handoff handoff) {
         String id = runId.toString();
         var existing = links.findLink(actor, id);
         if (existing != null) return requireVisible(existing);
 
         // Resolve the source before opening a database transaction. The client supplies only confirmed form fields.
         var source = fromAgent(actor, runId, authorization);
-        String references = encode(attachReferences ? source.references() : List.of());
-        String steps = attemptedSteps == null || attemptedSteps.isBlank() ? null : attemptedSteps.strip();
+        String references = encode(handoff.attachReferences() ? source.references() : List.of());
+        String steps = optionalText(handoff.attemptedSteps());
+        String unresolvedPoints = optionalText(handoff.unresolvedPoints());
+        String aiAdvice = handoff.attachAiAdvice() ? optionalText(source.aiAdvice()) : null;
         var manual = new CreateTicketRequest(input.title(), input.description(), input.priority(),
                 input.category(), input.productModel(), null, null);
         try {
@@ -96,7 +107,7 @@ public class TicketQuestionService {
                 var link = links.findLink(actor, id);
                 if (link != null) return requireVisible(link);
                 var ticket = tickets.create(actor, manual);
-                links.insert(id, ticket.getId(), source.question(), steps, references);
+                links.insert(id, ticket.getId(), source.question(), steps, references, aiAdvice, unresolvedPoints);
                 return new TicketQuestionMapper.Link(id, ticket.getId(), ticket.getTitle(), ticket.getStatus(), null);
             });
         } catch (DuplicateKeyException conflict) {
@@ -140,7 +151,8 @@ public class TicketQuestionService {
                 references.add(new Reference(trim(item.path("chunkId").asText(""), 120),
                         trim(item.path("source").asText(""), 255), trim(item.path("excerpt").asText(""), 1000)));
             }
-            return new Preview(null, question, draft, references);
+            String aiAdvice = optionalText(trim(run.path("answer").asText(""), 4000));
+            return new Preview(null, question, draft, references, aiAdvice, null);
         } catch (IOException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "问答资料格式无效", ex);
         }
@@ -166,5 +178,9 @@ public class TicketQuestionService {
         if (text.length() <= limit) return text;
         int end = Character.isHighSurrogate(text.charAt(limit - 1)) ? limit - 1 : limit;
         return text.substring(0, end).stripTrailing();
+    }
+
+    private static String optionalText(String text) {
+        return text == null || text.isBlank() ? null : text.strip();
     }
 }

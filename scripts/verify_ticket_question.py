@@ -1,10 +1,12 @@
 """Verify question-to-ticket handoff on the running local workbench."""
 from concurrent.futures import ThreadPoolExecutor
+import sys
 from threading import Barrier
 from time import monotonic, sleep
 
 import requests
-from verify_workbench import BASE, TICKETS, call, fixtures
+from redis import Redis
+from verify_workbench import BASE, ROOT, TICKETS, call, fixtures
 
 ORIGINS = TICKETS + "/by-question"
 QUESTION = "扫地机器人无法自动回充，应该先检查什么？"
@@ -33,6 +35,7 @@ def verify(db, accounts):
     assert preview["link"] is None and preview["question"] == QUESTION
     assert preview["draft"]["description"] and preview["draft"]["title"]
     assert len(preview["references"]) == len(run["citations"])
+    assert preview["aiAdvice"]
     assert call("GET", TICKETS, owner)["total"] == 0
     call("GET", origin, staff, expected=404)
     call("GET", origin, other, expected=404)
@@ -41,7 +44,8 @@ def verify(db, accounts):
     title = "回充失败；清洁后仍报错"
     steps = "清洁触点；重新插拔电源。\n指示灯仍闪烁。"
     payload = {"ticket": preview["draft"] | {"title": title, "productModel": "测试型号"},
-               "attemptedSteps": steps, "attachReferences": True}
+               "attemptedSteps": steps, "unresolvedPoints": "仍无法稳定回充",
+               "attachReferences": True, "attachAiAdvice": True}
     call("POST", origin, other, expected=404, json=payload)
     gate = Barrier(2)
     def submit():
@@ -57,6 +61,8 @@ def verify(db, accounts):
     assert detail["ticket"]["title"] == title and detail["ticket"]["productModel"] == "测试型号"
     assert detail["origin"]["question"] == QUESTION and detail["origin"]["attemptedSteps"] == steps
     assert detail["origin"]["references"] == preview["references"]
+    assert detail["origin"]["aiAdvice"] == preview["aiAdvice"]
+    assert detail["origin"]["unresolvedPoints"] == "仍无法稳定回充"
     assert [event["eventType"] for event in detail["events"]] == ["CREATED"]
     call("GET", path, other, expected=404)
     assert call("GET", ORIGINS, other) == []
@@ -73,7 +79,23 @@ def verify(db, accounts):
     with db.cursor() as cursor:
         cursor.execute("SELECT COUNT(*) FROM support_ticket_question_origin WHERE run_id=%s", (run["runId"],))
         assert cursor.fetchone() == (1,)
+    assert_saved_when_run_expires(run, login, detail["origin"])
     print("Follow-up: claim, reply, close and link recovery after a fresh login passed.")
+
+
+def assert_saved_when_run_expires(run, owner, expected):
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from ragagent.persistence.run_store import RedisRunStore
+
+    run_id = run["runId"]
+    with Redis(host="127.0.0.1", port=6379) as redis:
+        assert redis.delete(RedisRunStore._key(run_id)) == 1, "Expected only the just-created test run"
+    response = requests.get(BASE + "/api/agent/runs/" + run_id,
+                            headers={"Authorization": "Bearer " + owner["token"]}, timeout=10)
+    assert response.status_code == 404
+    assert call("GET", ORIGINS + "/" + run_id, owner)["snapshot"] == expected
+    print("Expired run: confirmed AI advice, user steps and references are still available.")
 
 
 if __name__ == "__main__":

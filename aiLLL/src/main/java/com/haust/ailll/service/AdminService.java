@@ -6,7 +6,6 @@ import com.haust.ailll.entity.User;
 import com.haust.ailll.mapper.AdminMapper;
 import com.haust.ailll.mapper.SupportTicketMapper;
 import com.haust.ailll.mapper.SupportWorkflowMapper;
-import com.haust.ailll.mapper.UserMapper;
 import com.haust.ailll.util.RedisUtil;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -15,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 @Service
 @Transactional
@@ -23,20 +23,21 @@ public class AdminService {
     private final AdminMapper admin;
     private final SupportWorkflowMapper workflow;
     private final AuthService auth;
-    private final UserMapper users;
     private final SupportTicketMapper tickets;
-    private final TicketService ticketService;
+    private final TicketSubmissionService submissions;
     private final RedisUtil redis;
+    private final TicketNotificationService notifications;
 
-    public AdminService(AdminMapper admin, SupportWorkflowMapper workflow, AuthService auth, UserMapper users,
-                        SupportTicketMapper tickets, TicketService ticketService, RedisUtil redis) {
+    public AdminService(AdminMapper admin, SupportWorkflowMapper workflow, AuthService auth,
+                        SupportTicketMapper tickets, TicketSubmissionService submissions, RedisUtil redis,
+                        TicketNotificationService notifications) {
         this.admin = admin;
         this.workflow = workflow;
         this.auth = auth;
-        this.users = users;
         this.tickets = tickets;
-        this.ticketService = ticketService;
+        this.submissions = submissions;
         this.redis = redis;
+        this.notifications = notifications;
     }
 
     public record AccountPage(List<AdminMapper.Account> items, long total) {}
@@ -93,14 +94,39 @@ public class AdminService {
         return admin.lockAccount(id);
     }
 
-    public SupportTicket createTicket(long actor, long owner, CreateTicketRequest input) {
+    public SupportTicket createTicket(long actor, long owner, UUID key, CreateTicketRequest input) {
         requireAdmin(actor);
-        if (users.lockActive(owner) == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "提单账号不存在或已停用");
+        return submissions.create(actor, owner, key, input);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AdminMapper.Assignee> assignees(long actor, String query) {
+        requireAdmin(actor);
+        if (query != null && query.length() > 64) throw new IllegalArgumentException("客服搜索条件过长");
+        return admin.assignees(query == null || query.isBlank() ? null : query.trim());
+    }
+
+    public SupportTicket reassign(long actor, long id, int version, long agent, String reason) {
+        requireAdmin(actor);
+        AdminMapper.Account target = admin.lockAccount(agent);
+        if (target == null || target.disabledAt() != null || !"SUPPORT_AGENT".equals(target.role())) {
+            throw new IllegalArgumentException("请选择启用中的客服账号");
         }
-        var manual = new CreateTicketRequest(input.title(), input.description(), input.priority(),
-                input.category(), input.productModel(), null, null);
-        return ticketService.createFor(owner, actor, manual);
+        var ticket = tickets.findById(id);
+        if (ticket == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "找不到该工单");
+        Long previous = ticket.getAssignedTo();
+        String status = ticket.getStatus();
+        if (previous == null || "CLOSED".equals(status) || ticket.getVersion() != version) {
+            throw TicketService.conflict();
+        }
+        if (previous.equals(agent)) throw new IllegalArgumentException("请选择其他客服");
+        if (tickets.advance(id, version, status, status) != 1 || tickets.reassign(id, previous, agent) != 1) {
+            throw TicketService.conflict();
+        }
+        String content = "负责人从 #" + previous + " 改派至 " + target.username() + "（#" + agent + "）\n原因：" + reason.trim();
+        var event = workflow.insertTicketEvent(id, actor, "REASSIGNED", status, status, content);
+        notifications.publish(event, previous, agent, ticket.getUserId());
+        return tickets.findById(id);
     }
 
     public void deleteTicket(long actor, long id, int version) {

@@ -57,6 +57,7 @@ def create_app(settings: Settings | None = None, planner=None, tools=None, feedb
                 store=run_store,
                 events=event_broker,
                 feedback_client=feedback_client or java_client,
+                ticket_preview=getattr(selected_tools, "preview_ticket_update", None),
             )
             app.state.authenticator = JwtAuthenticator(settings)
             app.state.settings = settings

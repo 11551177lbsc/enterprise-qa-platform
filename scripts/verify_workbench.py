@@ -150,14 +150,23 @@ def verify_priority(db, accounts):
     config = dotenv_values(ROOT / ".env", encoding="utf-8-sig", interpolate=False)
     headers = {"X-Agent-Invocation-Id": str(uuid.uuid4()), "X-Agent-Service-Token": config["AGENT_SERVICE_TOKEN"]}
     agent_path = "/internal/agent-tools/tickets/" + str(created["id"])
+    call("POST", agent_path + "/update-preview", owner, expected=403, headers=headers, json={"priority": "URGENT"})
+    call("PATCH", agent_path, owner, expected=403,
+         headers=headers | {"X-Agent-Invocation-Id": str(uuid.uuid4())}, json={"priority": "URGENT", "version": 3})
+    call("PATCH", agent_path, agent, expected=409, headers=headers, json={"priority": "URGENT"})
+    preview = call("POST", agent_path + "/update-preview", agent, headers=headers, json={"priority": "URGENT"})
+    assert preview["version"] == 3
+    approved = {"priority": "URGENT", "version": preview["version"]}
+    call("PATCH", agent_path, agent, expected=409, headers=headers, json=approved)
+    approved_headers = headers | {"X-Agent-Invocation-Id": str(uuid.uuid4())}
     for _ in range(2):  # The second confirmation replays the same outcome.
-        saved = call("PATCH", agent_path, owner, headers=headers, json={"priority": "URGENT"})
+        saved = call("PATCH", agent_path, agent, headers=approved_headers, json=approved)
         assert datetime.fromisoformat(saved["slaDueAt"]) == earlier
     detail = call("GET", path, owner)
     changes = [e for e in detail["events"] if e["eventType"] == "PRIORITY_CHANGED"]
     assert len(changes) == 3 and detail["ticket"]["version"] == 4
-    assert [e["actorUserId"] for e in changes] == [agent["userId"], agent["userId"], owner["userId"]]
-    print("SLA: earlier of promise and four hours, downgrade, stale version and Agent replay passed.")
+    assert [e["actorUserId"] for e in changes] == [agent["userId"]] * 3
+    print("SLA, stale version, Agent request conflict and replay passed.")
 
 
 if __name__ == "__main__":

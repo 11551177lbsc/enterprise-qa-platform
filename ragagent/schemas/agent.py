@@ -65,6 +65,7 @@ class PendingApproval(BaseModel):
     toolName: str
     arguments: dict[str, Any]
     summary: str
+    ticketPreview: dict[str, Any] | None = None
 
 
 class AgentRun(BaseModel):

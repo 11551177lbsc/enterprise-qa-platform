@@ -2,6 +2,7 @@ package com.haust.ailll.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.haust.ailll.dto.agenttool.CreateTicketRequest;
 import com.haust.ailll.dto.agenttool.NotificationRequest;
 import com.haust.ailll.dto.agenttool.UpdateTicketRequest;
@@ -13,13 +14,17 @@ import com.haust.ailll.mapper.AgentToolExecutionMapper;
 import com.haust.ailll.mapper.SupportTicketMapper;
 import com.haust.ailll.mapper.SupportWorkflowMapper;
 import com.haust.ailll.mapper.UserMapper;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.List;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Supplier;
 
 @Service
@@ -32,6 +37,7 @@ public class AgentToolService {
     private final AgentToolExecutionMapper executionMapper;
     private final AgentExecutionAuditService auditService;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate businessTransaction;
     private final ObjectMapper objectMapper;
     private final TicketService tickets;
 
@@ -51,60 +57,65 @@ public class AgentToolService {
         this.executionMapper = executionMapper;
         this.auditService = auditService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.businessTransaction = new TransactionTemplate(transactionManager);
+        this.businessTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
         this.objectMapper = objectMapper;
         this.tickets = tickets;
     }
 
     public Object currentUser(Long userId, String invocationId) {
-        return idempotent(invocationId, userId, "get_current_user_profile", () -> {
+        return idempotent(invocationId, userId, "get_current_user_profile", null, () -> {
             User user = requireUser(userId);
             return new UserProfileResponse(user.getId(), user.getUsername(), user.getEmail());
         });
     }
 
     public Object listTickets(Long userId, String invocationId) {
-        return idempotent(invocationId, userId, "list_support_tickets", () -> ticketMapper.findByUserId(userId));
+        return idempotent(invocationId, userId, "list_support_tickets", null, () -> ticketMapper.findByUserId(userId));
     }
 
     public Object getTicket(Long userId, Long ticketId, String invocationId) {
-        return idempotent(invocationId, userId, "get_support_ticket", () -> requireTicket(userId, ticketId));
+        return idempotent(invocationId, userId, "get_support_ticket", ticketId, () -> requireTicket(userId, ticketId));
     }
 
     public Object ticketTimeline(Long userId, Long ticketId, String invocationId) {
-        return idempotent(invocationId, userId, "get_ticket_timeline", () -> {
+        return idempotent(invocationId, userId, "get_ticket_timeline", ticketId, () -> {
             requireTicket(userId, ticketId);
             return workflowMapper.findOwnedTimeline(userId, ticketId);
         });
     }
 
     public Object createTicket(Long userId, CreateTicketRequest request, String invocationId) {
-        return idempotent(invocationId, userId, "create_support_ticket", () -> tickets.create(userId, request));
+        return idempotent(invocationId, userId, "create_support_ticket", request, () -> tickets.create(userId, request));
+    }
+
+    public Object previewTicketUpdate(long actor, long ticketId, UpdateTicketRequest request) {
+        return tickets.previewUpdate(actor, ticketId, closeRequested(request));
     }
 
     public Object updateTicket(Long userId, Long ticketId, UpdateTicketRequest request, String invocationId) {
-        return idempotent(invocationId, userId, "update_support_ticket", () -> {
-            SupportTicket ticket = requireTicket(userId, ticketId);
-            String previousStatus = ticket.getStatus();
-            if (request.title() == null && request.description() == null
-                    && request.priority() == null && request.status() == null) {
-                throw new IllegalArgumentException("至少提供一个要修改的字段");
+        return idempotent(invocationId, userId, "update_support_ticket", new TicketUpdate(ticketId, request), () -> {
+            if (request.version() == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "审批缺少工单版本，请重新发起操作");
             }
-            if (request.status() != null && !previousStatus.equals(request.status())) {
-                if ("CLOSED".equals(request.status()) && request.title() == null
-                        && request.description() == null && request.priority() == null) {
-                    return tickets.act(userId, ticketId, "close", ticket.getVersion(), null);
-                }
-                throw new IllegalArgumentException("请在工单工作台执行接单、解决或填写退回原因");
-            }
-            if ("CLOSED".equals(previousStatus)) throw TicketService.conflict();
-            if (request.title() != null) ticket.setTitle(request.title().trim());
-            if (request.description() != null) ticket.setDescription(request.description().trim());
-            return tickets.saveEdit(ticket, userId, request.priority());
+            return closeRequested(request)
+                    ? tickets.act(userId, ticketId, "close", request.version(), null)
+                    : tickets.changePriority(userId, ticketId, request.version(), request.priority());
         });
     }
 
+    private record TicketUpdate(long ticketId, UpdateTicketRequest request) {}
+
+    private static boolean closeRequested(UpdateTicketRequest request) {
+        if (request.title() == null && request.description() == null) {
+            if ("CLOSED".equals(request.status()) && request.priority() == null) return true;
+            if (request.status() == null && request.priority() != null) return false;
+        }
+        throw new IllegalArgumentException("问答仅支持单独调整优先级或确认关闭，请在工单工作台执行其他操作");
+    }
+
     public Object enqueueNotification(Long userId, NotificationRequest request, String invocationId) {
-        return idempotent(invocationId, userId, "send_ticket_notification", () -> {
+        return idempotent(invocationId, userId, "send_ticket_notification", request, () -> {
             SupportTicket ticket = requireTicket(userId, request.ticketId());
             String channel = request.channel() == null ? "IN_APP" : request.channel();
             String payload = writeJson(Map.of(
@@ -122,36 +133,72 @@ public class AgentToolService {
         });
     }
 
-    private Object idempotent(String invocationId, Long userId, String toolName, Supplier<Object> action) {
-        validateInvocationId(invocationId);
-        if (!auditService.reserve(invocationId, userId, toolName)) {
-            Map<String, Object> existing = auditService.find(invocationId);
-            if (existing == null
-                    || !Objects.equals(((Number) existing.get("user_id")).longValue(), userId)
-                    || !Objects.equals(existing.get("tool_name"), toolName)) {
-                throw new IllegalStateException("幂等键已被其他调用使用");
-            }
-            if ("SUCCEEDED".equals(existing.get("status"))) {
-                return readJson(String.valueOf(existing.get("response_json")));
-            }
-            throw new IllegalStateException("相同工具调用正在执行或此前已失败，请使用新的运行发起重试");
-        }
+    private record Outcome(Object result, ResponseStatusException rejection) {}
 
-        try {
-            return transactionTemplate.execute(status -> {
-                Object result = action.get();
-                if (executionMapper.complete(invocationId, writeJson(result)) != 1) {
-                    throw new IllegalStateException("工具审计记录完成状态更新失败");
-                }
-                return result;
-            });
-        } catch (RuntimeException ex) {
-            try {
-                auditService.fail(invocationId, abbreviate(ex.getMessage()));
-            } catch (RuntimeException auditException) {
-                ex.addSuppressed(auditException);
+    private Object idempotent(String invocationId, long userId, String toolName, Object request, Supplier<Object> action) {
+        validateInvocationId(invocationId);
+        String digest = requestDigest(request);
+        auditService.reserve(invocationId, userId, toolName, digest);
+        Outcome outcome = transactionTemplate.execute(status -> {
+            // The lock is held until the tool's MySQL changes and the saved outcome commit together.
+            var existing = executionMapper.lockById(invocationId);
+            if (existing == null) {
+                throw new IllegalStateException("找不到已登记的工具调用");
             }
-            throw ex;
+            if (existing.userId() != userId || !toolName.equals(existing.toolName())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "工具调用编号已经被使用");
+            }
+            if (existing.requestDigest() == null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "历史工具调用缺少请求摘要，请先核对原操作结果");
+            }
+            if (!digest.equals(existing.requestDigest())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "工具调用编号已经用于不同请求内容");
+            }
+            return switch (existing.status()) {
+                case "SUCCEEDED" -> new Outcome(readJson(existing.responseJson()), null);
+                case "FAILED" -> new Outcome(null, new ResponseStatusException(
+                        HttpStatusCode.valueOf(existing.errorHttpStatus()), existing.errorMessage()));
+                case "PROCESSING" -> executePending(invocationId, action);
+                default -> throw new IllegalStateException("未知的工具调用状态");
+            };
+        });
+        if (outcome.rejection() != null) throw outcome.rejection();
+        return outcome.result();
+    }
+
+    private Outcome executePending(String invocationId, Supplier<Object> action) {
+        Object result;
+        try {
+            // A business rejection rolls back to the savepoint, leaving the locked audit row writable.
+            result = businessTransaction.execute(status -> action.get());
+        } catch (ResponseStatusException ex) {
+            if (!ex.getStatusCode().is4xxClientError()) throw ex;
+            return recordRejection(invocationId, ex.getStatusCode(), ex.getReason());
+        } catch (IllegalArgumentException ex) {
+            return recordRejection(invocationId, HttpStatus.BAD_REQUEST, ex.getMessage());
+        } catch (SecurityException ex) {
+            return recordRejection(invocationId, HttpStatus.FORBIDDEN, ex.getMessage());
+        }
+        if (executionMapper.complete(invocationId, writeJson(result)) != 1) {
+            throw new IllegalStateException("工具审计记录完成状态更新失败");
+        }
+        return new Outcome(result, null);
+    }
+
+    private Outcome recordRejection(String invocationId, HttpStatusCode status, String message) {
+        String reason = message == null ? "请求失败" : abbreviate(message);
+        if (executionMapper.fail(invocationId, status.value(), reason) != 1) {
+            throw new IllegalStateException("工具审计记录失败状态更新失败");
+        }
+        return new Outcome(null, new ResponseStatusException(status, reason));
+    }
+
+    private String requestDigest(Object request) {
+        try {
+            byte[] args = objectMapper.writer(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsBytes(request);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(args));
+        } catch (Exception ex) {
+            throw new IllegalStateException("工具请求摘要生成失败", ex);
         }
     }
 
@@ -190,8 +237,7 @@ public class AgentToolService {
     }
 
     private static String abbreviate(String value) {
-        String safe = value == null ? "未知错误" : value;
-        return safe.length() <= 500 ? safe : safe.substring(0, 500);
+        return value.length() <= 500 ? value : value.substring(0, 500);
     }
 
 }

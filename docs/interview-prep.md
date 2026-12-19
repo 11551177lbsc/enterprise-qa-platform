@@ -1,5 +1,7 @@
 # 面试准备文档：企业知识库智能问答平台
 
+> **历史资料说明（2026-09-03）**：本文主要描述项目早期的 Java 同步 RAG 问答链路，用于理解项目演进和保留旧链路的源码讲解，不代表当前 Agent 主架构。当前口径请以仓库 `README.md`、`docs/product-roadmap.md`、`docs/agent-design.md` 和上级目录的 `企业支持解决中心-Agent项目面试准备手册.md` 为准。
+
 > 适用于：Java 后端实习面试
 > 项目地址：`e:\enterprise-qa-platform`
 > 当前稳定版本：同步 RAG 问答（`POST /api/chat/ask`）
@@ -148,7 +150,7 @@
 | **RagSearchResponse** | `aiLLL/.../dto/RagSearchResponse.java` | Python 返回的响应 DTO |
 | **RagChunkDTO** | `aiLLL/.../dto/RagChunkDTO.java` | 单个文档片段：chunkId, content, score, source |
 | **ReferenceDTO** | `aiLLL/.../dto/ReferenceDTO.java` | 引用来源：source, chunkId, score |
-| **model/factory.py** | `ragagent/model/factory.py` | Python 模型工厂：ChatTongyi(qwen3-max)、DashScopeEmbeddings(text-embedding-v4) |
+| **model/factory.py** | `ragagent/model/factory.py` | Python 模型工厂：ChatTongyi(qwen-plus)、DashScopeEmbeddings(text-embedding-v4) |
 | **config/chroma.yml** | `ragagent/config/chroma.yml` | ChromaDB 配置：collection名、chunk_size=200、persist目录 |
 | **config/rag.yml** | `ragagent/config/rag.yml` | 模型名称：chat_model_name, embedding_model_name |
 

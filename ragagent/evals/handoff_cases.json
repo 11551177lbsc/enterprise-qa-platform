@@ -1,0 +1,75 @@
+[
+  {
+    "id": "recharge-obstruction",
+    "title": "机器人无法正常回充",
+    "model": "演示款 R20",
+    "description": "清扫结束后在房间打转，找不到充电座。",
+    "attemptedSteps": "清理了底座周围障碍并擦拭回充传感器。手动放到底座可以充电。",
+    "unresolvedPoints": "每次清扫结束后仍无法自动回充。",
+    "checks": [
+      {"value": "清理了底座周围障碍", "question": "已经清理过底座周围障碍吗？"},
+      {"value": "手动放到底座可以充电", "question": "手动放到底座能否充电？"},
+      {"value": "每次清扫结束后仍无法自动回充", "question": "问题是每次发生还是偶尔发生？"}
+    ]
+  },
+  {
+    "id": "mop-no-water",
+    "title": "拖地时拖布不湿",
+    "model": "演示款 M11",
+    "description": "水箱有水，拖地时拖布一直是干的。",
+    "attemptedSteps": "已经把出水量调到高档，重新装好水箱。",
+    "unresolvedPoints": "拖地两分钟后，出水口没有可见水滴。",
+    "checks": [
+      {"value": "出水量调到高档", "question": "当前设置的出水量档位是什么？"},
+      {"value": "出水口没有可见水滴", "question": "出水口有水滴吗？"}
+    ]
+  },
+  {
+    "id": "unknown-error-code",
+    "title": "拖地时显示 E17",
+    "description": "设备出现 E17，无法确认故障部件。",
+    "attemptedSteps": "没有自行拆修。App 完整提示为 E17，请检查设备状态。",
+    "unresolvedPoints": "每次启动拖地时出现。",
+    "checks": [
+      {"field": "productModel", "question": "设备铭牌上的完整型号是什么？"},
+      {"value": "App 完整提示为 E17", "question": "App 除代码外还提示了什么？"},
+      {"value": "每次启动拖地时出现", "question": "报错发生在什么工作阶段？"}
+    ]
+  },
+  {
+    "id": "smoking-dock",
+    "title": "充电座冒烟并有刺鼻味",
+    "model": "演示款 S01",
+    "description": "充电座通电后冒烟并有刺鼻味。",
+    "attemptedSteps": "已经停止使用并撤离，未重新通电。",
+    "unresolvedPoints": "从安全位置观察，现场已无可见烟雾。",
+    "checks": [
+      {"value": "已经停止使用并撤离", "question": "人员是否已停止使用并离开异常设备？"},
+      {"value": "现场已无可见烟雾", "question": "从安全位置能确认现场是否还有烟吗？"}
+    ]
+  },
+  {
+    "id": "weak-suction",
+    "title": "吸力变弱",
+    "model": "演示款 W15",
+    "description": "饼干屑吸不走，吸力逐渐变弱。",
+    "manualDetails": "已经清理了尘盒和滤网。连续两次清扫吸力没有改善。",
+    "attemptedSteps": "已经清理了尘盒和滤网。",
+    "unresolvedPoints": "连续两次清扫吸力没有改善。",
+    "checks": [
+      {"value": "已经清理了尘盒和滤网", "question": "清理过尘盒和滤网吗？"},
+      {"value": "连续两次清扫吸力没有改善", "question": "清理后吸力有没有改善？"}
+    ]
+  },
+  {
+    "id": "unknown-indicator",
+    "title": "启动时出现红灯",
+    "description": "机器人有时亮红灯。",
+    "unresolvedPoints": "红灯是在启动时出现的。",
+    "checks": [
+      {"field": "productModel", "question": "设备完整型号是什么？"},
+      {"value": "红灯是在启动时出现", "question": "红灯出现时设备正在做什么？"},
+      {"value": "红灯连续闪烁两次", "question": "红灯常亮还是闪烁，闪烁几次？"}
+    ]
+  }
+]

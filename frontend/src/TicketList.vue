@@ -1,11 +1,29 @@
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue'
-import { canClaimTicket, request, statuses, priorities, time } from './api'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { canClaimTicket, request, statuses, priorities, slaWarnings, time } from './api'
 
-const props = defineProps({ token: String, queue: Boolean, admin: Boolean, staff: Boolean })
-const status = ref('')
-const page = ref(1)
+const props = defineProps({ token: String, queue: Boolean, admin: Boolean, staff: Boolean, filterQuery: String })
 const size = 20
+const scopes = { unassigned: '待认领', assigned: '我负责的', all: '全部' }
+const filters = computed(() => new URLSearchParams(props.filterQuery))
+const status = computed(() => {
+  const value = filters.value.get('status')
+  return Object.hasOwn(statuses, value) ? value : ''
+})
+const sla = computed(() => {
+  const value = filters.value.get('sla')
+  return Object.hasOwn(slaWarnings, value) ? value : ''
+})
+const page = computed(() => {
+  const value = Number(filters.value.get('page'))
+  return Number.isInteger(value) && value >= 1 && value <= 2147483647 ? value : 1
+})
+const scope = computed(() => {
+  if (props.admin) return 'all'
+  if (!props.queue) return 'submitted'
+  const value = filters.value.get('scope')
+  return Object.hasOwn(scopes, value) ? value : 'unassigned'
+})
 const result = ref({ items: [], total: 0 })
 const loading = ref(false)
 const error = ref('')
@@ -16,6 +34,16 @@ let mounted = true
 
 function ticketRoute(id) {
   return (props.admin ? '#/admin/tickets/' : '#/tickets/') + id
+}
+
+function navigateFilter({ nextScope = scope.value, nextStatus = status.value, nextSla = sla.value, nextPage = 1 } = {}) {
+  const query = new URLSearchParams()
+  if (props.queue && !props.admin && nextScope !== 'unassigned') query.set('scope', nextScope)
+  if (nextStatus) query.set('status', nextStatus)
+  if (nextSla) query.set('sla', nextSla)
+  if (nextPage > 1) query.set('page', nextPage)
+  const path = props.admin ? '/admin/tickets' : props.queue ? '/queue' : '/tickets'
+  location.hash = path + (query.size ? '?' + query : '')
 }
 
 async function claim(item) {
@@ -35,13 +63,14 @@ async function claim(item) {
 }
 
 onBeforeUnmount(() => { mounted = false })
-watch([page, status, reload], async (_, __, onCleanup) => {
+watch([scope, page, status, sla, reload], async (_, __, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   loading.value = true
   error.value = ''
-  const query = new URLSearchParams({ page: page.value, size, queue: props.queue })
+  const query = new URLSearchParams({ page: page.value, size, scope: scope.value })
   if (status.value) query.set('status', status.value)
+  if (sla.value) query.set('sla', sla.value)
   try {
     const data = await request('/api/support/tickets?' + query, { token: props.token })
     if (current) result.value = data
@@ -61,7 +90,28 @@ watch([page, status, reload], async (_, __, onCleanup) => {
   </div>
   <p v-if="claimError" class="notice" role="alert">{{ claimError }}</p>
   <div class="panel">
-    <div class="toolbar"><label class="inline">工单状态<select v-model="status" @change="page = 1"><option value="">全部状态</option><option v-for="(name, key) in statuses" :key="key" :value="key">{{ name }}</option></select></label><button class="text-btn" @click="reload++">刷新</button></div>
+    <div class="toolbar">
+      <div class="buttons">
+        <label v-if="queue && !admin" class="inline">范围
+          <select :value="scope" @change="navigateFilter({ nextScope: $event.target.value, nextStatus: '' })">
+            <option v-for="(name, key) in scopes" :key="key" :value="key">{{ name }}</option>
+          </select>
+        </label>
+        <label class="inline">工单状态
+          <select :value="status" @change="navigateFilter({ nextStatus: $event.target.value })">
+            <option value="">全部状态</option>
+            <option v-for="(name, key) in statuses" :key="key" :value="key">{{ name }}</option>
+          </select>
+        </label>
+        <label class="inline">处理期限
+          <select :value="sla" @change="navigateFilter({ nextSla: $event.target.value })">
+            <option value="">全部期限</option>
+            <option v-for="(name, key) in slaWarnings" :key="key" :value="key">{{ name }}</option>
+          </select>
+        </label>
+      </div>
+      <button class="text-btn" @click="reload++">刷新</button>
+    </div>
     <p v-if="loading" role="status" class="empty">正在读取工单…</p>
     <p v-else-if="error" role="alert" class="notice">{{ error }}</p>
     <p v-else-if="!result.items.length" class="empty">当前条件下没有工单</p>
@@ -71,7 +121,9 @@ watch([page, status, reload], async (_, __, onCleanup) => {
         <tbody>
       <tr v-for="item in result.items" :key="item.id">
         <td><a :href="ticketRoute(item.id)">{{ item.title }}</a><small>#{{ item.id }}<template v-if="admin"> · 提单账号 #{{ item.userId }}</template></small></td>
-        <td><span class="pill" :data-status="item.status">{{ statuses[item.status] }}</span></td>
+        <td><span class="pill" :data-status="item.status">{{ statuses[item.status] }}</span>
+          <small v-if="slaWarnings[item.slaState]" :data-sla="item.slaState">{{ slaWarnings[item.slaState] }}</small>
+        </td>
         <td class="ticket-list-meta">{{ priorities[item.priority] }}</td><td class="ticket-list-meta">{{ time(item.updatedAt) }}</td>
         <td>
           <button v-if="queue && canClaimTicket(item)" class="primary" :disabled="claimingId != null" @click="claim(item)">
@@ -84,6 +136,12 @@ watch([page, status, reload], async (_, __, onCleanup) => {
         </tbody>
       </table>
     </div>
-    <footer v-if="!error && !loading" class="pager"><span>共 {{ result.total }} 张 · 第 {{ page }} 页</span><div><button :disabled="page === 1" @click="page--">上一页</button><button :disabled="page * size >= result.total" @click="page++">下一页</button></div></footer>
+    <footer v-if="!error && !loading" class="pager">
+      <span>共 {{ result.total }} 张 · 第 {{ page }} 页</span>
+      <div>
+        <button :disabled="page === 1" @click="navigateFilter({ nextPage: page - 1 })">上一页</button>
+        <button :disabled="page * size >= result.total" @click="navigateFilter({ nextPage: page + 1 })">下一页</button>
+      </div>
+    </footer>
   </div>
 </template>

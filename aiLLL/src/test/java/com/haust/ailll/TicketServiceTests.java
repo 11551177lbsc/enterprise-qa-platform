@@ -5,6 +5,7 @@ import com.haust.ailll.mapper.SupportTicketMapper;
 import com.haust.ailll.mapper.SupportWorkflowMapper;
 import com.haust.ailll.mapper.UserMapper;
 import com.haust.ailll.service.TicketService;
+import com.haust.ailll.service.TicketNotificationService;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -16,7 +17,7 @@ class TicketServiceTests {
     private final SupportTicketMapper tickets = mock(SupportTicketMapper.class);
     private final SupportWorkflowMapper workflow = mock(SupportWorkflowMapper.class);
     private final UserMapper users = mock(UserMapper.class);
-    private final TicketService service = new TicketService(tickets, workflow, users);
+    private final TicketService service = new TicketService(tickets, workflow, users, mock(TicketNotificationService.class));
     private final long id = 12L, owner = 2L, agent = 7L;
 
     private void given(String status, Long assignee) {

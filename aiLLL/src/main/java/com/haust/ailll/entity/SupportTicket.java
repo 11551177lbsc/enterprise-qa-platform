@@ -16,6 +16,7 @@ public class SupportTicket {
     private String category;
     private String productModel;
     private LocalDateTime slaDueAt;
+    private String slaState;
     private Double knowledgeConfidence;
     private String escalationReason;
     private String resolutionCode;

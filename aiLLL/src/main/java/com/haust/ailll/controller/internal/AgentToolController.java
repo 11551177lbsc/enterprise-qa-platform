@@ -52,6 +52,12 @@ public class AgentToolController {
         return ResultUtil.success(service.createTicket(userId(request), payload, invocationId));
     }
 
+    @PostMapping("/tickets/{ticketId}/update-preview")
+    public ResultUtil previewUpdate(HttpServletRequest request, @PathVariable long ticketId,
+                                    @Valid @RequestBody UpdateTicketRequest payload) {
+        return ResultUtil.success(service.previewTicketUpdate(userId(request), ticketId, payload));
+    }
+
     @PatchMapping("/tickets/{ticketId}")
     public ResultUtil updateTicket(HttpServletRequest request,
                                    @PathVariable Long ticketId,

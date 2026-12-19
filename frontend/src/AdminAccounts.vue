@@ -2,14 +2,15 @@
 import { reactive, ref, watch } from 'vue'
 import { request, time } from './api'
 
-const props = defineProps({ token: String })
+const props = defineProps({ token: String, filterQuery: String })
 const path = '/api/support/admin/accounts'
 const roles = { USER: '普通用户', SUPPORT_AGENT: '客服', KNOWLEDGE_ADMIN: '知识管理员' }
 const defaults = { username: '', password: '', email: '', role: 'USER' }
 const form = reactive({ ...defaults })
 const search = ref('')
 const keyword = ref('')
-const active = ref('')
+const accountState = new URLSearchParams(props.filterQuery).get('active')
+const active = ref(['true', 'false'].includes(accountState) ? accountState : '')
 const page = ref(1)
 const size = 20
 const reload = ref(0)

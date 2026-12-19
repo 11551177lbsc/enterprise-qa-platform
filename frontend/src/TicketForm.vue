@@ -12,9 +12,12 @@ const preview = ref(null)
 const loadingSource = ref(Boolean(props.sourceRunId))
 const sourceError = ref('')
 const attemptedSteps = ref('')
+const unresolvedPoints = ref('')
+const attachAiAdvice = ref(false)
 const attachReferences = ref(true)
 const questionPath = '/api/support/tickets/by-question/'
 let sourceRequest
+let creationRequest
 
 async function loadDraft() {
   loadingSource.value = true
@@ -51,12 +54,21 @@ async function submit() {
     let body = form
     if (props.sourceRunId) {
       path = questionPath + props.sourceRunId
-      body = { ticket: form, attemptedSteps: attemptedSteps.value.trim(), attachReferences: attachReferences.value }
+      body = {
+        ticket: form, attemptedSteps: attemptedSteps.value.trim(), unresolvedPoints: unresolvedPoints.value.trim(),
+        attachReferences: attachReferences.value, attachAiAdvice: attachAiAdvice.value,
+      }
     } else if (props.admin) {
       path = '/api/support/admin/tickets'
       body = { userId: owner.value, ticket: form }
     }
-    const ticket = await request(path, { method: 'POST', body, token: props.token })
+    if (!props.sourceRunId) {
+      const fingerprint = JSON.stringify(body)
+      if (creationRequest?.fingerprint !== fingerprint) creationRequest = { fingerprint, key: crypto.randomUUID() }
+    }
+    const ticket = await request(path, { method: 'POST', body, token: props.token,
+      idempotencyKey: props.sourceRunId ? undefined : creationRequest.key })
+    creationRequest = undefined
     Object.assign(form, defaults)
     const destination = (props.admin ? '/admin/tickets/' : '/tickets/') + (props.sourceRunId ? ticket.ticketId : ticket.id)
     if (props.sourceRunId) location.replace('#' + destination)
@@ -82,12 +94,19 @@ async function submit() {
     <label v-if="sourceRunId">已尝试的步骤（选填）
       <textarea v-model="attemptedSteps" rows="3" maxlength="2000" placeholder="填写实际做过的操作和结果，例如清洁触点后仍无法回充"></textarea>
     </label>
+    <label v-if="sourceRunId">仍未解决的问题（选填）
+      <textarea v-model="unresolvedPoints" rows="2" maxlength="1000"></textarea>
+    </label>
     <label>设备型号（选填）<input v-model.trim="form.productModel" maxlength="120"></label>
     <div class="fields"><label>分类<select v-model="form.category"><option v-for="(name, key) in categories" :value="key" :key="key">{{ name }}</option></select></label>
     <label>优先级<select v-model="form.priority"><option v-for="(name, key) in priorities" :value="key" :key="key">{{ name }}</option></select></label></div>
     <div v-if="preview" class="question-preview">
       <strong>原问题会随工单一起发送</strong>
       <p class="preserve">{{ preview.question }}</p>
+      <template v-if="preview.aiAdvice">
+        <label class="inline"><input v-model="attachAiAdvice" type="checkbox">将 AI 建议一并发给客服</label>
+        <details><summary>查看要附上的 AI 建议</summary><p class="preserve">{{ preview.aiAdvice }}</p></details>
+      </template>
       <label v-if="preview.references.length" class="inline"><input v-model="attachReferences" type="checkbox">附上本次问答的参考资料</label>
       <KnowledgeReferences :references="preview.references" />
     </div>

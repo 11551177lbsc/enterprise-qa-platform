@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -8,7 +9,9 @@ from ragagent.settings import Settings
 
 
 class JavaToolError(RuntimeError):
-    pass
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class JavaToolClient:
@@ -37,9 +40,40 @@ class JavaToolClient:
             timeout=self._timeout,
             transport=self._transport,
         ) as client:
-            response = await client.request(method, path, headers=headers, json=body)
+            for next_delay in (0.25, 0.75, None):
+                try:
+                    response = await client.request(method, path, headers=headers, json=body)
+                except httpx.TransportError as exc:
+                    if next_delay is None:
+                        raise JavaToolError("工具网关暂时无法连接，请先核对工单是否已更新", 503) from exc
+                else:
+                    if response.status_code not in {502, 503, 504} or next_delay is None:
+                        return self._result(response)
+                await asyncio.sleep(next_delay)
+
+    async def preview_ticket_update(self, arguments: dict[str, Any], access_token: str) -> dict:
+        ticket_id = int(arguments["ticketId"])
+        body = {key: value for key, value in arguments.items() if key not in {"ticketId", "version"}}
+        headers = {"Authorization": f"Bearer {access_token}", "X-Agent-Service-Token": self._service_token}
+        try:
+            async with httpx.AsyncClient(base_url=self._base_url, timeout=self._timeout, transport=self._transport) as client:
+                response = await client.post(f"/internal/agent-tools/tickets/{ticket_id}/update-preview", headers=headers, json=body)
+        except httpx.RequestError as exc:
+            raise JavaToolError("暂时无法读取工单，请稍后重试", 503) from exc
+        return self._result(response)
+
+    @staticmethod
+    def _result(response: httpx.Response) -> Any:
         if response.status_code >= 400:
-            raise JavaToolError(f"Java 工具网关调用失败：HTTP {response.status_code}")
+            message = None
+            if response.status_code < 500:
+                try:
+                    payload = response.json()
+                    if isinstance(payload, dict):
+                        message = payload.get("message")
+                except ValueError:
+                    pass
+            raise JavaToolError(message or f"Java 工具网关调用失败（HTTP {response.status_code}）", response.status_code)
         payload = response.json()
         if isinstance(payload, dict) and payload.get("success") is False:
             raise JavaToolError(str(payload.get("message") or "Java 工具执行失败"))

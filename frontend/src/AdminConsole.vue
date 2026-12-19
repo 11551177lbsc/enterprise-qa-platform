@@ -6,18 +6,18 @@ import TicketForm from './TicketForm.vue'
 import TicketList from './TicketList.vue'
 import { request } from './api'
 
-const props = defineProps({ route: String, token: String, userId: Number })
+const props = defineProps({ route: String, token: String, userId: Number, filterQuery: String })
 const ticketId = computed(() => props.route.match(/^\/admin\/tickets\/(\d+)$/)?.[1])
 const newTicket = computed(() => props.route.match(/^\/admin\/tickets\/new(?:\/(\d+))?$/))
 const overview = ref(null)
 const overviewError = ref('')
 const cards = [
-  ['activeAccounts', '启用账号', '#/admin/accounts'],
-  ['disabledAccounts', '停用账号', '#/admin/accounts'],
-  ['openTickets', '待接单', '#/admin/tickets'],
-  ['inProgressTickets', '处理中', '#/admin/tickets'],
-  ['resolvedTickets', '待用户确认', '#/admin/tickets'],
-  ['closedTickets', '已关闭', '#/admin/tickets'],
+  ['activeAccounts', '启用账号', '#/admin/accounts?active=true'],
+  ['disabledAccounts', '停用账号', '#/admin/accounts?active=false'],
+  ['openTickets', '待接单', '#/admin/tickets?status=OPEN'],
+  ['inProgressTickets', '处理中', '#/admin/tickets?status=IN_PROGRESS'],
+  ['resolvedTickets', '待用户确认', '#/admin/tickets?status=RESOLVED'],
+  ['closedTickets', '已关闭', '#/admin/tickets?status=CLOSED'],
 ]
 onMounted(async () => {
   if (props.route !== '/admin') return
@@ -42,8 +42,8 @@ onMounted(async () => {
       </a>
     </div>
   </template>
-  <AdminAccounts v-else-if="route === '/admin/accounts'" :token="token" />
+  <AdminAccounts v-else-if="route === '/admin/accounts'" :token="token" :filter-query="filterQuery" />
   <TicketForm v-else-if="newTicket" :token="token" admin :initial-owner="newTicket[1]" />
   <TicketDetail v-else-if="ticketId" :id="ticketId" :token="token" :user-id="userId" staff admin />
-  <TicketList v-else :token="token" queue admin />
+  <TicketList v-else :token="token" :filter-query="filterQuery" queue admin />
 </template>

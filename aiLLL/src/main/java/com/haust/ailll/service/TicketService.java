@@ -21,6 +21,8 @@ import java.util.Set;
 @Transactional
 public class TicketService {
     private static final Set<String> STATUSES = Set.of("OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED");
+    private static final Set<String> SCOPES = Set.of("submitted", "assigned", "unassigned", "all");
+    private static final Set<String> SLA_FILTERS = Set.of("OVERDUE", "DUE_SOON");
     private static final DateTimeFormatter DEADLINE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private enum Priority {
         LOW("低", 120), MEDIUM("普通", 72), HIGH("高", 24), URGENT("紧急", 4);
@@ -34,15 +36,19 @@ public class TicketService {
     private final SupportTicketMapper tickets;
     private final SupportWorkflowMapper workflow;
     private final UserMapper users;
+    private final TicketNotificationService notifications;
 
-    public TicketService(SupportTicketMapper tickets, SupportWorkflowMapper workflow, UserMapper users) {
+    public TicketService(SupportTicketMapper tickets, SupportWorkflowMapper workflow, UserMapper users,
+                         TicketNotificationService notifications) {
         this.tickets = tickets;
         this.workflow = workflow;
         this.users = users;
+        this.notifications = notifications;
     }
 
     public record Page(List<SupportTicket> items, long total) {}
     public record Detail(SupportTicket ticket, List<SupportTicketEvent> events) {}
+    public record UpdatePreview(int version, String title, String status, String priority, String resolution) {}
 
     public SupportTicket create(long userId, CreateTicketRequest input) {
         return createFor(userId, userId, input);
@@ -60,18 +66,30 @@ public class TicketService {
                 clean(input.productModel()), LocalDateTime.now().plusHours(Priority.valueOf(ticket.getPriority()).hours),
                 input.knowledgeConfidence(), clean(input.escalationReason()));
         String event = actor == owner ? "用户创建支持工单" : "管理员代用户创建工单";
-        workflow.insertTicketEvent(ticket.getId(), actor, "CREATED", null, "OPEN", event);
+        var created = workflow.insertTicketEvent(ticket.getId(), actor, "CREATED", null, "OPEN", event);
+        if (owner != actor) notifications.publish(created, owner);
         return tickets.findOwned(ticket.getId(), owner);
     }
 
     @Transactional(readOnly = true)
     public Page list(long actor, boolean queue, String status, int page, int size) {
+        return list(actor, queue ? "all" : "submitted", status, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public Page list(long actor, String scope, String status, String sla, int page, int size) {
         if (page < 1 || size < 1 || size > 100 || (status != null && !STATUSES.contains(status))) {
             throw new IllegalArgumentException("状态或分页参数无效");
         }
-        if (queue) requireStaff(actor);
-        Long owner = queue ? null : actor;
-        return new Page(tickets.page(owner, status, ((long) page - 1) * size, size), tickets.count(owner, status));
+        if (!SCOPES.contains(scope)) throw new IllegalArgumentException("工单范围无效");
+        if (sla != null && !SLA_FILTERS.contains(sla)) throw new IllegalArgumentException("处理期限筛选无效");
+        if (!"submitted".equals(scope)) requireStaff(actor);
+        Long owner = "submitted".equals(scope) ? actor : null;
+        Long assignee = "assigned".equals(scope) ? actor : null;
+        boolean unassigned = "unassigned".equals(scope);
+        LocalDateTime asOf = LocalDateTime.now().withNano(0);
+        return new Page(tickets.page(owner, assignee, unassigned, status, sla, asOf, ((long) page - 1) * size, size),
+                tickets.count(owner, assignee, unassigned, status, sla, asOf));
     }
 
     @Transactional(readOnly = true)
@@ -81,39 +99,51 @@ public class TicketService {
     }
 
     public SupportTicket changePriority(long actor, long id, int version, String priority) {
+        SupportTicket ticket = requirePriorityChange(actor, id);
+        requireState(ticket.getVersion() == version);
+        if (priority.equals(ticket.getPriority())) return ticket;
+        return savePriority(ticket, actor, priority);
+    }
+
+    @Transactional(readOnly = true)
+    public UpdatePreview previewUpdate(long actor, long id, boolean close) {
+        SupportTicket ticket = close ? readable(actor, id) : requirePriorityChange(actor, id);
+        String resolution = null;
+        if (close) {
+            requireOwnerConfirmation(ticket, actor);
+            for (SupportTicketEvent entry : workflow.timeline(id)) {
+                if ("RESOLVED".equals(entry.getEventType())) resolution = entry.getContent();
+            }
+        }
+        return new UpdatePreview(ticket.getVersion(), ticket.getTitle(), ticket.getStatus(),
+                ticket.getPriority(), resolution);
+    }
+
+    private SupportTicket requirePriorityChange(long actor, long id) {
         requireStaff(actor);
         SupportTicket ticket = readable(actor, id);
         if (!Objects.equals(ticket.getAssignedTo(), actor)) throw forbidden("仅接单客服可调整优先级");
-        requireState("IN_PROGRESS".equals(ticket.getStatus()) && ticket.getVersion() == version);
-        if (priority.equals(ticket.getPriority())) return ticket;
-        return saveEdit(ticket, actor, priority);
+        requireState("IN_PROGRESS".equals(ticket.getStatus()));
+        return ticket;
     }
 
-    // Both callers have checked who may edit this ticket. The versioned write serializes
-    // subsequent changes to the deadline and timeline within the caller's transaction.
-    SupportTicket saveEdit(SupportTicket ticket, long actor, String priority) {
-        String previous = ticket.getPriority();
-        boolean priorityChanged = priority != null && !priority.equals(previous);
-        if (priorityChanged) ticket.setPriority(priority);
+    private SupportTicket savePriority(SupportTicket ticket, long actor, String priority) {
+        Priority from = Priority.valueOf(ticket.getPriority());
+        Priority to = Priority.valueOf(priority);
+        ticket.setPriority(priority);
         if (tickets.updateOwned(ticket) != 1) throw conflict();
-        String event = "UPDATED";
-        String content = "用户通过支持 Agent 更新工单";
-        if (priorityChanged) {
-            Priority from = Priority.valueOf(previous);
-            Priority to = Priority.valueOf(priority);
-            // V2 tickets without an accompanying detail row use the original creation promise.
-            LocalDateTime original = ticket.getSlaDueAt() == null
-                    ? ticket.getCreatedAt().plusHours(from.hours) : ticket.getSlaDueAt();
-            LocalDateTime deadline = original;
-            if (to.hours < from.hours) {
-                LocalDateTime candidate = LocalDateTime.now().withNano(0).plusHours(to.hours);
-                if (candidate.isBefore(original)) deadline = candidate;
-            }
-            if (!deadline.equals(ticket.getSlaDueAt())) workflow.saveDeadline(ticket.getId(), deadline);
-            event = "PRIORITY_CHANGED";
-            content = "优先级从" + from.label + "调整为" + to.label + "，处理期限为 " + deadline.format(DEADLINE_FORMAT);
+        // V2 tickets without an accompanying detail row use the original creation promise.
+        LocalDateTime deadline = ticket.getSlaDueAt() == null
+                ? ticket.getCreatedAt().plusHours(from.hours) : ticket.getSlaDueAt();
+        if (to.hours < from.hours) {
+            LocalDateTime candidate = LocalDateTime.now().withNano(0).plusHours(to.hours);
+            if (candidate.isBefore(deadline)) deadline = candidate;
         }
-        workflow.insertTicketEvent(ticket.getId(), actor, event, ticket.getStatus(), ticket.getStatus(), content);
+        if (!deadline.equals(ticket.getSlaDueAt())) workflow.saveDeadline(ticket.getId(), deadline);
+        String content = "优先级从" + from.label + "调整为" + to.label + "，处理期限为 " + deadline.format(DEADLINE_FORMAT);
+        var event = workflow.insertTicketEvent(
+                ticket.getId(), actor, "PRIORITY_CHANGED", ticket.getStatus(), ticket.getStatus(), content);
+        notifications.publish(event, ticket.getUserId());
         return tickets.findById(ticket.getId());
     }
 
@@ -148,8 +178,7 @@ public class TicketService {
                 if (resolve) to = "RESOLVED";
             }
             case "close", "reopen" -> {
-                if (!owner) throw forbidden("仅提单人可确认处理结果");
-                requireState("RESOLVED".equals(from));
+                requireOwnerConfirmation(ticket, actor);
                 if ("close".equals(action)) {
                     event = "CLOSED";
                     to = "CLOSED";
@@ -164,7 +193,14 @@ public class TicketService {
         }
         if (tickets.advance(id, version, from, to) != 1) throw conflict();
         if ("claim".equals(action) && tickets.assign(id, actor) != 1) throw conflict();
-        workflow.insertTicketEvent(id, actor, event, from, to, content);
+        var savedEvent = workflow.insertTicketEvent(id, actor, event, from, to, content);
+        Long recipient = switch (action) {
+            case "claim", "resolve" -> ticket.getUserId();
+            case "reply" -> owner ? ticket.getAssignedTo() : ticket.getUserId();
+            case "close", "reopen" -> ticket.getAssignedTo();
+            default -> throw new IllegalStateException("缺少工单通知规则");
+        };
+        notifications.publish(savedEvent, recipient);
         return tickets.findById(id);
     }
 
@@ -177,8 +213,16 @@ public class TicketService {
     }
 
     private boolean staff(long actor) {
-        String role = workflow.findRole(actor);
+        return isStaffRole(workflow.findRole(actor));
+    }
+
+    static boolean isStaffRole(String role) {
         return "SUPPORT_AGENT".equals(role) || "ADMIN".equals(role);
+    }
+
+    private static void requireOwnerConfirmation(SupportTicket ticket, long actor) {
+        if (!Objects.equals(ticket.getUserId(), actor)) throw forbidden("仅提单人可确认处理结果");
+        requireState("RESOLVED".equals(ticket.getStatus()));
     }
 
     private void requireStaff(long actor) {

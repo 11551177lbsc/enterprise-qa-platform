@@ -3,6 +3,7 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch
 import MarkdownIt from 'markdown-it'
 import { request, statuses } from './api'
 import KnowledgeReferences from './KnowledgeReferences.vue'
+import TicketHandoff from './TicketHandoff.vue'
 
 const props = defineProps({ userId: Number, token: String, reviewId: String })
 const storageKey = 'support.chat.' + props.userId
@@ -17,6 +18,7 @@ const transcript = ref(null)
 const linked = ref({})
 const linksError = ref('')
 const review = ref(null)
+const savedReview = ref(null)
 const reviewError = ref('')
 const reviewLoading = ref(false)
 const turns = computed(() => props.reviewId ? (review.value ? [review.value] : []) : messages.value)
@@ -55,13 +57,22 @@ watch(() => props.reviewId, async (id, _, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   review.value = null
+  savedReview.value = null
   reviewError.value = ''
   reviewLoading.value = Boolean(id)
   if (!id) return
   try {
-    review.value = await request(endpoint + '/' + id, { token: props.token, signal: controller.signal })
+    const result = await request(endpoint + '/' + id, { token: props.token, signal: controller.signal })
+    if (!controller.signal.aborted) review.value = result
   } catch (failure) {
-    if (!controller.signal.aborted) reviewError.value = failure.message
+    if (controller.signal.aborted) return
+    reviewError.value = failure.message
+    if (failure.status === 404) {
+      try {
+        const origin = await request(linkedEndpoint + '/' + id, { token: props.token, signal: controller.signal })
+        if (!controller.signal.aborted && origin.snapshot) savedReview.value = origin
+      } catch { /* An expired run without an active ticket has no saved handoff. */ }
+    }
   } finally {
     if (!controller.signal.aborted) reviewLoading.value = false
   }
@@ -135,6 +146,11 @@ onBeforeUnmount(() => { mounted = false })
   <section class="panel chat-panel">
     <div ref="transcript" class="transcript" role="log" aria-label="问答记录" aria-live="polite">
       <p v-if="reviewLoading" role="status">正在读取原问答…</p>
+      <div v-else-if="savedReview">
+        <p class="notice" role="status">原问答已过期，下面是提单时保存的交接资料。</p>
+        <TicketHandoff :snapshot="savedReview.snapshot" />
+        <a :href="'#/tickets/' + savedReview.link.ticketId">查看工单 #{{ savedReview.link.ticketId }}</a>
+      </div>
       <div v-else-if="reviewError" class="notice" role="alert">
         {{ reviewError }}
         <a v-if="linked[reviewId]" :href="'#/tickets/' + linked[reviewId].ticketId">查看工单 #{{ linked[reviewId].ticketId }}</a>
@@ -156,7 +172,13 @@ onBeforeUnmount(() => { mounted = false })
         </div>
         <section v-if="!reviewId && item.status === 'waiting_approval' && item.pendingApproval" class="approval">
           <strong>请确认这次工单操作</strong>
-          <p>{{ item.pendingApproval.summary }}</p><pre>{{ JSON.stringify(item.pendingApproval.arguments, null, 2) }}</pre>
+          <p>{{ item.pendingApproval.summary }}</p>
+          <template v-if="item.pendingApproval.ticketPreview">
+            <p>工单 #{{ item.pendingApproval.arguments.ticketId }} · {{ item.pendingApproval.ticketPreview.title }}</p>
+            <p v-if="item.pendingApproval.arguments.status === 'CLOSED'">确认关闭此工单</p>
+            <p v-if="item.pendingApproval.ticketPreview.resolution" class="preserve">{{ item.pendingApproval.ticketPreview.resolution }}</p>
+          </template>
+          <pre>{{ JSON.stringify(item.pendingApproval.arguments, null, 2) }}</pre>
           <div class="buttons"><button class="primary" :disabled="busy" @click="run('decide', true)">确认执行</button>
           <button :disabled="busy" @click="run('decide', false)">取消操作</button></div>
         </section>

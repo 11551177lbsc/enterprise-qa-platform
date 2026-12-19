@@ -32,6 +32,59 @@ class FeedbackClient:
 
 
 @pytest.mark.asyncio
+async def test_ticket_approval_keeps_its_displayed_version_and_rejects_a_stale_edit(settings):
+    class TicketTools:
+        version = 3
+
+        def __init__(self):
+            self.writes = []
+
+        async def preview_ticket_update(self, arguments, access_token):
+            assert arguments["ticketId"] == 42
+            return {"version": self.version, "title": "回充故障", "resolution": "最新处理结果"}
+
+        async def execute(self, tool_name, arguments, access_token, invocation_id):
+            self.writes.append((tool_name, arguments))
+            return {"id": 42, "status": "CLOSED"}
+
+    tools = TicketTools()
+    app = create_app(settings=settings, tools=tools)
+    token = jwt.encode({"sub": "7", "exp": 4102444800}, settings.jwt_secret, algorithm="HS256")
+    headers = {"Authorization": f"Bearer {token}"}
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers) as client:
+            async def wait_for(path, status):
+                for _ in range(100):
+                    run = (await client.get(path)).json()
+                    if run["status"] == status:
+                        return run
+                    await asyncio.sleep(0.01)
+                raise AssertionError("Run did not enter " + status)
+
+            async def pending():
+                started = await client.post("/api/agent/runs", json={"message": "关闭工单 42"})
+                path = "/api/agent/runs/" + started.json()["runId"]
+                approval = (await wait_for(path, "waiting_approval"))["pendingApproval"]
+                return path, approval
+
+            path, approval = await pending()
+            assert approval["arguments"]["version"] == 3
+            assert approval["ticketPreview"]["resolution"] == "最新处理结果"
+            tools.version = 6
+            stale = await client.post(path + "/approvals/" + approval["approvalId"], json={"approved": True})
+            assert stale.status_code == 409
+            assert (await wait_for(path, "failed"))["pendingApproval"] is None
+            assert tools.writes == []
+
+            path, approval = await pending()
+            assert approval["arguments"]["version"] == 6
+            accepted = await client.post(path + "/approvals/" + approval["approvalId"], json={"approved": True})
+            assert accepted.status_code == 200
+            await wait_for(path, "completed")
+            assert tools.writes == [("update_support_ticket", {"ticketId": 42, "status": "CLOSED", "version": 6})]
+
+
+@pytest.mark.asyncio
 async def test_health_and_authentication_boundary(settings):
     app = create_app(settings=settings, tools=UnusedTools())
     transport = httpx.ASGITransport(app=app)

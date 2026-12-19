@@ -7,14 +7,20 @@ from ragagent.utils.path_tool import get_abs_path
 from ragagent.utils.file_handler import pdf_loader, txt_loader, listdir_with_allowed_type, get_file_md5_hex
 from ragagent.utils.logger_handler import logger
 import os
+from pathlib import Path
 
 
 class VectorStoreService:
     def __init__(self):
+        state_directory = os.getenv("RAG_STATE_DIRECTORY")
+        persist_directory = state_directory or chroma_conf["persist_directory"]
+        md5_filename = chroma_conf["md5_hex_store"]
+        self._digest_path = (Path(state_directory) / md5_filename if state_directory
+                             else Path(get_abs_path(md5_filename)))
         self.vector_store = Chroma(
             collection_name=chroma_conf["collection_name"],
             embedding_function=embed_model,
-            persist_directory=chroma_conf["persist_directory"],
+            persist_directory=persist_directory,
         )
 
         self.spliter = RecursiveCharacterTextSplitter(
@@ -35,12 +41,10 @@ class VectorStoreService:
         """
 
         def check_md5_hex(md5_for_check: str):
-            if not os.path.exists(get_abs_path(chroma_conf["md5_hex_store"])):
-                # 创建文件
-                open(get_abs_path(chroma_conf["md5_hex_store"]), "w", encoding="utf-8").close()
+            if not self._digest_path.is_file():
                 return False            # md5 没处理过
 
-            with open(get_abs_path(chroma_conf["md5_hex_store"]), "r", encoding="utf-8") as f:
+            with self._digest_path.open(encoding="utf-8") as f:
                 for line in f.readlines():
                     line = line.strip()
                     if line == md5_for_check:
@@ -49,7 +53,7 @@ class VectorStoreService:
                 return False            # md5 没处理过
 
         def save_md5_hex(md5_for_check: str):
-            with open(get_abs_path(chroma_conf["md5_hex_store"]), "a", encoding="utf-8") as f:
+            with self._digest_path.open("a", encoding="utf-8") as f:
                 f.write(md5_for_check + "\n")
 
         def get_file_documents(read_path: str):

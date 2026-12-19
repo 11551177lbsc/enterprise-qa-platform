@@ -11,7 +11,8 @@ import java.util.List;
 @Mapper
 public interface TicketQuestionMapper {
     record Link(String runId, long ticketId, String title, String status, LocalDateTime deletedAt) {}
-    record Source(String runId, String question, String attemptedSteps, String referencesJson) {}
+    record Source(String runId, String question, String attemptedSteps, String referencesJson,
+                  String aiAdvice, String unresolvedPoints) {}
 
     String LINK_SELECT = """
             SELECT o.run_id, t.id AS ticketId, t.title, t.status, t.deleted_at
@@ -26,15 +27,17 @@ public interface TicketQuestionMapper {
     List<Link> recentLinks(long actor);
 
     @Select("""
-            SELECT run_id, question, attempted_steps, references_json
+            SELECT run_id, question, attempted_steps, references_json, ai_advice, unresolved_points
             FROM support_ticket_question_origin WHERE ticket_id = #{ticketId}
             """)
     Source findSource(long ticketId);
 
     @Insert("""
-            INSERT INTO support_ticket_question_origin(run_id, ticket_id, question, attempted_steps, references_json)
-            VALUES (#{runId}, #{ticketId}, #{question}, #{attemptedSteps}, #{referencesJson})
+            INSERT INTO support_ticket_question_origin(
+                run_id, ticket_id, question, attempted_steps, references_json, ai_advice, unresolved_points)
+            VALUES (#{runId}, #{ticketId}, #{question}, #{attemptedSteps}, #{referencesJson}, #{aiAdvice}, #{unresolvedPoints})
             """)
     void insert(@Param("runId") String runId, @Param("ticketId") long ticketId, @Param("question") String question,
-                @Param("attemptedSteps") String attemptedSteps, @Param("referencesJson") String referencesJson);
+                @Param("attemptedSteps") String attemptedSteps, @Param("referencesJson") String referencesJson,
+                @Param("aiAdvice") String aiAdvice, @Param("unresolvedPoints") String unresolvedPoints);
 }

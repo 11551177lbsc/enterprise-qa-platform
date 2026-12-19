@@ -12,6 +12,10 @@ class AgentToolRegistry:
         self._java_client = java_client
         self._knowledge = knowledge_tool or KnowledgeSearchTool()
 
+    async def preview_ticket_update(self, arguments: dict[str, Any], access_token: str) -> dict:
+        validate_tool_call("update_support_ticket", arguments)
+        return await self._java_client.preview_ticket_update(arguments, access_token)
+
     async def execute(
         self,
         tool_name: str,

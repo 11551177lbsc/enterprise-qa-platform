@@ -23,6 +23,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         boolean workbench = path.equals("/api/support/me") || path.equals("/api/support/tickets")
                 || path.startsWith("/api/support/tickets/")
                 || path.startsWith("/api/support/admin/")
+                || path.equals("/api/support/notifications") || path.startsWith("/api/support/notifications/")
                 || ("GET".equals(request.getMethod()) && path.startsWith("/api/agent/runs/"));
         boolean allowed = workbench ? rateLimitService.allowWorkbench(userId) : rateLimitService.isAllowed(userId);
         if (!allowed) {

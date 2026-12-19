@@ -4,6 +4,10 @@ import hashlib
 from typing import Any
 
 
+def evidence_chunk_id(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+
+
 class KnowledgeSearchTool:
     def __init__(self, vector_store: Any | None = None):
         self._vector_store = vector_store
@@ -23,7 +27,7 @@ class KnowledgeSearchTool:
             source = str(document.metadata.get("source", "unknown")).replace("\\", "/").split("/")[-1]
             chunks.append(
                 {
-                    "chunkId": hashlib.sha256(content.encode("utf-8")).hexdigest()[:16],
+                    "chunkId": evidence_chunk_id(content),
                     "content": content,
                     "source": source,
                     "score": round(1.0 / (1.0 + float(distance)), 4),

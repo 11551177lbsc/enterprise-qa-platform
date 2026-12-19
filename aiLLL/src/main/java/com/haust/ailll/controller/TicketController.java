@@ -2,6 +2,7 @@ package com.haust.ailll.controller;
 
 import com.haust.ailll.dto.agenttool.CreateTicketRequest;
 import com.haust.ailll.service.TicketQuestionService;
+import com.haust.ailll.service.TicketSubmissionService;
 import com.haust.ailll.service.TicketService;
 import com.haust.ailll.util.ResultUtil;
 import jakarta.validation.Valid;
@@ -19,34 +20,38 @@ import java.util.UUID;
 public class TicketController {
     private final TicketService tickets;
     private final TicketQuestionService questions;
+    private final TicketSubmissionService submissions;
 
-    public TicketController(TicketService tickets, TicketQuestionService questions) {
+    public TicketController(TicketService tickets, TicketQuestionService questions, TicketSubmissionService submissions) {
         this.tickets = tickets;
         this.questions = questions;
+        this.submissions = submissions;
     }
 
     public record Action(@NotNull @Min(0) Integer version, @Size(max = 1000) String content) {}
     public record PriorityChange(@NotNull @Min(0) Integer version,
                                  @NotNull @Pattern(regexp = "LOW|MEDIUM|HIGH|URGENT") String priority) {}
     public record QuestionTicket(@NotNull @Valid CreateTicketRequest ticket, @Size(max = 2000) String attemptedSteps,
-                                 boolean attachReferences) {}
+                                 @Size(max = 1000) String unresolvedPoints, boolean attachReferences,
+                                 boolean attachAiAdvice) {}
 
     @PostMapping("/tickets")
     public ResultUtil create(@RequestAttribute("authenticatedUserId") long actor,
+                             @RequestHeader(value = "Idempotency-Key", required = false) UUID key,
                              @Valid @RequestBody CreateTicketRequest input) {
-        // Confidence and escalation reason are evidence from the Agent, not manual form fields.
-        var manual = new CreateTicketRequest(input.title(), input.description(), input.priority(),
-                input.category(), input.productModel(), null, null);
-        return ResultUtil.success(tickets.create(actor, manual));
+        return ResultUtil.success(submissions.create(actor, actor, key, input));
     }
 
     @GetMapping("/tickets")
     public ResultUtil list(@RequestAttribute("authenticatedUserId") long actor,
                            @RequestParam(defaultValue = "false") boolean queue,
+                           @RequestParam(required = false) String scope,
                            @RequestParam(required = false) String status,
+                           @RequestParam(required = false) String sla,
                            @RequestParam(defaultValue = "1") int page,
                            @RequestParam(defaultValue = "20") int size) {
-        return ResultUtil.success(tickets.list(actor, queue, status, page, size));
+        String selected = scope == null ? (queue ? "all" : "submitted") : scope;
+        return ResultUtil.success(tickets.list(actor, selected, status, sla, page, size));
     }
 
     @GetMapping("/tickets/{id}")
@@ -69,8 +74,9 @@ public class TicketController {
     public ResultUtil submitQuestion(@RequestAttribute("authenticatedUserId") long actor, @PathVariable UUID runId,
                                       @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
                                       @Valid @RequestBody QuestionTicket input) {
-        return ResultUtil.success(questions.submit(actor, runId, authorization, input.ticket(),
-                input.attemptedSteps(), input.attachReferences()));
+        var handoff = new TicketQuestionService.Handoff(input.attemptedSteps(), input.unresolvedPoints(),
+                input.attachReferences(), input.attachAiAdvice());
+        return ResultUtil.success(questions.submit(actor, runId, authorization, input.ticket(), handoff));
     }
 
     @PostMapping("/tickets/{id}/{action}")

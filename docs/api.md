@@ -114,7 +114,7 @@ Authorization: Bearer <Java 登录返回的 JWT>
 - `PATCH /internal/agent-tools/tickets/{id}`
 - `POST /internal/agent-tools/notifications`
 
-`X-Agent-Invocation-Id` 会写入 `agent_tool_execution` 主键；重复请求返回第一次的结果或安全停止，不会重复产生写操作。
+`X-Agent-Invocation-Id` 会写入 `agent_tool_execution` 主键。同一调用人、工具、目标及参数的重试会复用已提交的结果。编号被用于不同请求时返回 409。事务中断后可以携原编号和原请求重试。
 
 创建工单时 Java 会按优先级计算 SLA：`URGENT=4小时`、`HIGH=24小时`、`MEDIUM=72小时`、`LOW=120小时`，并写入第一条工单时间线事件。
 
@@ -125,6 +125,15 @@ Authorization: Bearer <Java 登录返回的 JWT>
 - `GET /api/support/me`：返回当前支持中心角色；无角色记录时为 `USER`。
 - `GET /api/support/knowledge-gaps`：支持人员、知识管理员和管理员查看未关闭知识缺口。
 - `PATCH /api/support/knowledge-gaps/{id}`：更新为 `OPEN`、`IN_REVIEW` 或 `RESOLVED`。
+
+### 工单期限、通知与改派
+
+- `GET /api/support/tickets?sla=OVERDUE` 筛选已超时的待接单和处理中工单。`DUE_SOON` 表示未来四小时内到期，可与 `scope`、`status`、`page` 组合。
+- `GET /api/support/notifications?unreadOnly=true&page=1&size=20` 返回工单通知、筛选后的总量和未读总量。`GET /api/support/notifications/unread-count` 单独读取未读数。
+- `PATCH /api/support/notifications/{id}/read` 将当前账号可见的通知标记为已读，可以重复提交。
+- `GET /api/support/admin/assignees?q=用户名` 查询启用中的客服。`PATCH /api/support/admin/tickets/{id}/assignee` 需要管理员账号，请求体携带 `version`、`assigneeId` 和 `reason`。工单版本已变更或状态不允许改派时返回 409。
+
+生产网关的 Vue 问答使用 Java 同源代理创建运行、读取运行和处理审批。Python 上的反馈、取消和事件流由内网调用。
 
 答案反馈必须提交给 `POST /api/agent/runs/{runId}/feedback`。Python 会先验证该运行属于当前用户且已经完成，再通过带服务令牌的 Java 内部接口落库；浏览器不能直接伪造其他运行的知识缺口。
 
